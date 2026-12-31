@@ -184,7 +184,11 @@ fn human_size_bytes(display: &str) -> R<u64> {
     let (whole, frac) = token.split_once('.').unwrap_or((token, ""));
     if whole.is_empty()
         || frac.len() > 12
-        || !whole.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit())
+        || (token.contains('.') && frac.is_empty())
+        || !whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|b| b.is_ascii_digit())
     {
         return Err("invalid Docker size".into());
     }
