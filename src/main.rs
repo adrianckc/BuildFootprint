@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod gui;
+mod integrity;
 mod local;
 mod model;
 mod report;
@@ -8,7 +9,7 @@ mod session;
 use model::*;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
-const HELP: &str = r#"BuildFootprint 0.2.0 Preview | Offline build-storage receipts
+const HELP: &str = r#"BuildFootprint 1.0.0 Stable (offline) | Offline build-storage receipts
   buildfootprint snapshot --disk C:\ --scope NAME --out before.json
     [--vhd C:\example\disk.vhdx] [--engine-json engine.json --engine-id LOCAL_ALIAS]
     [--engine-api 1.57 --engine-store containerd]
@@ -16,7 +17,8 @@ const HELP: &str = r#"BuildFootprint 0.2.0 Preview | Offline build-storage recei
   buildfootprint diff --before before.json --after after.json
     [--format text|html|json] [--out NEW_FILE] [--redact yes]
   buildfootprint demo [--format text|html|json] [--out NEW_FILE] [--redact yes]
-  buildfootprint gui [--workspace EXISTING_LOCAL_FOLDER]
+  buildfootprint gui [--workspace EXISTING_LOCAL_FOLDER] [--lang en|zh-HK] [--theme light|dark] [--zoom 100|125|150|200]
+  buildfootprint verify-receipt --receipt RECEIPT_FOLDER
   buildfootprint buildx-import --input FILE --builder-id ALIAS
   buildfootprint engine-import --input FILE --engine-id ALIAS [--engine-api 1.57 --engine-store containerd]
 Capture before a build, repeat after it, then diff. Snapshots are Windows-only;
@@ -133,7 +135,7 @@ fn run(x: &[String]) -> R<()> {
         return Ok(());
     }
     if x == ["--version"] {
-        println!("BuildFootprint 0.2.0 Preview");
+        println!("BuildFootprint 1.0.0 Stable (offline)");
         return Ok(());
     }
     let (cmd, tail) = x.split_first().unwrap();
@@ -200,12 +202,16 @@ fn run(x: &[String]) -> R<()> {
             let data=builder(&local::read(get(&m,"--input")?)?,get(&m,"--builder-id")?)?;
             println!("{}",serde_json::to_string_pretty(&data).map_err(|_|"could not encode import")?);
         }
+        "verify-receipt"=>{
+          let m=parse(tail,&["--receipt"])?;
+          println!("{}", integrity::verify(get(&m,"--receipt")?)?);
+        }
         "gui"=>{
-          let _m=parse(tail,&["--workspace"])?;
-          #[cfg(windows)] gui::open(_m.get("--workspace").map(String::as_str))?;
+          let _m=parse(tail,&["--workspace","--lang","--theme","--zoom"])?;
+          #[cfg(windows)] gui::open(_m.get("--workspace").map(String::as_str), _m.get("--lang").map(String::as_str), _m.get("--theme").map(String::as_str), _m.get("--zoom").map(String::as_str))?;
           #[cfg(not(windows))] return Err("native Windows GUI unavailable on this platform".into());
         }
-        "live-capture"=>return Err("experimental live capture is blocked: the non-wake and local-only acceptance gate has not passed; use offline imports".into()),
+        "live-capture"=>return Err("live capture is blocked and unsupported in Stable (offline scope); use offline imports".into()),
         _ => return Err("unknown command; see --help".into()),
     };
     Ok(())

@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(dir=args.temp_parent) as td:
  after["scope"]="other";write(P("changed.json"),after);run("diff","--before","before.json","--after","changed.json",ok=False)
  run("diff","--before","before.json","--after","before.json",ok=False)
  after["scope"]=before["scope"];after["free_bytes"]=2**64-1;write(P("changed.json"),after);run("diff","--before","before.json","--after","changed.json",ok=False)
- run("prune",ok=False);run("compact",ok=False);run("live-capture",ok=False)
+ run("prune",ok=False);run("compact",ok=False);run("live-capture",ok=False);run("verify-receipt","--receipt",t,ok=False)
  modern=json.loads(run("engine-import","--input",root/"examples/engine-modern.json","--engine-id","local","--engine-api","1.57","--engine-store","containerd"))
  assert modern["modern"]["image"]["bytes"]==400000000 and modern["modern"]["cache"]["bytes"]==3000 and modern["modern"]["volume"] is None
  transitional=json.loads(run("engine-import","--input",root/"examples/engine-transition.json","--engine-id","old","--engine-api","1.52","--engine-store","classic"))

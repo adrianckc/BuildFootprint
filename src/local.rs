@@ -76,7 +76,7 @@ pub fn path(p: &str, new: bool) -> R<PathBuf> {
     }
     Ok(abs)
 }
-pub fn read(p: &str) -> R<String> {
+pub fn read_bytes(p: &str) -> R<Vec<u8>> {
     let p = path(p, false)?;
     #[cfg(windows)]
     let f: File = {
@@ -107,7 +107,10 @@ pub fn read(p: &str) -> R<String> {
     if s.len() as u64 > LIMIT {
         return Err("input exceeded limit".into());
     }
-    let text = String::from_utf8(s).map_err(|_| "expected UTF-8 input")?;
+    Ok(s)
+}
+pub fn read(p: &str) -> R<String> {
+    let text = String::from_utf8(read_bytes(p)?).map_err(|_| "expected UTF-8 input")?;
     Ok(text.trim_start_matches('\u{feff}').to_owned())
 }
 pub fn save(p: &str, s: &str) -> R<()> {

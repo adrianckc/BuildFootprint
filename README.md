@@ -2,7 +2,7 @@
 
 **What changed on disk while my build ran?** A local Windows tool that records before/after storage receipts. It measures free space and, if selected, the host allocation of one VHD/VHDX file. Optional, already-exported Docker and Buildx evidence provides a different perspective. It does not start Docker, WSL or a VM.
 
-**v0.2.0 Preview** · portable Windows x64 · native GUI and CLI · local HTML/JSON · no administrator, install, background service, network calls or cleanup commands. [繁體中文（香港）](README.zh-HK.md)
+**v1.0.0 Stable — offline scope** · portable Windows x64 · native GUI and CLI · local HTML/JSON · no administrator, install, background service, network calls or cleanup commands. [繁體中文（香港）](README.zh-HK.md)
 
 ## Start in two clicks
 
@@ -10,7 +10,11 @@
 2. Click **Start receipt**. Run your build yourself.
 3. When it finishes, supply fresh optional exports (the UI clears the old import paths), then **Finish receipt**. Open `receipt.html` from the completed receipt folder. `share.html` and `share.json` omit local aliases and absolute timestamps; review the remaining usage numbers before sharing.
 
-**History** lists receipts from the chosen workspace only. To recover a baseline after closing/reopening the application, enter its receipt ID, click **Resume receipt**, supply fresh optional inputs and finish. Existing receipts and profiles are not overwritten. Use a new scope name or new output location to save edited profile settings.
+**History** lists receipts from the chosen workspace only. A manifest-present status is not a verification claim. **Verify receipt** checks exact SHA-256 hashes of the selected receipt files; it detects accidental changes or incomplete outputs, not authentication. To recover a baseline after closing/reopening the application, enter its receipt ID, click **Resume receipt**, supply fresh optional inputs and finish. Existing receipts and profiles are not overwritten. Older v0.1/v0.2 snapshots remain readable by diff; unsealed Preview baseline folders cannot silently migrate or resume. Keep the old Preview executable for any pending legacy receipt, or start a new Stable baseline. Use a new scope name or new output location to save edited profile settings.
+
+The UI supports English and 繁中 switching, light/dark, native keyboard navigation and app zoom with DPI-scaled scrolling. Start with buildfootprint.exe gui --lang zh-HK --theme dark --zoom 150.
+
+![Native Traditional Chinese dark interface](docs/native-stable-zh-hk.png)
 
 No Docker required: open the bundled `sample-report.html` (modern API synthetic data) or `sample-legacy-report.html` (legacy synthetic data). The program neither runs your build nor changes the machine's storage configuration.
 
@@ -40,11 +44,14 @@ You can validate an existing export without capturing host data:
 .\buildfootprint.exe buildx-import --input examples\buildx.jsonl --builder-id sample
 ```
 
-### Live collection deliberately blocked
+### Stable boundary: live collection is unsupported
 
-No Docker/WSL command, connection, daemon discovery, engine start, bootstrap, guest content read or remote collection is implemented. The `live-capture` command fails closed. Desktop status alone cannot establish that a VM and builder are awake. This avoids accidental wake-ups and daemon or context changes. Only import evidence you obtained from an already-running local source; BuildFootprint cannot verify source, freshness or completeness. See [formats](docs/FORMATS.md) and [upgrade roadmap](docs/UPGRADE-ROADMAP.md).
+No Docker/WSL command, connection, daemon discovery, engine start, bootstrap, guest content read or remote collection is implemented. The live-capture command fails closed: live collection is explicitly unsupported in this Stable offline release. Desktop status alone cannot establish that a VM and builder are awake. This avoids accidental wake-ups and daemon or context changes. Only import evidence you obtained from an already-running local source; BuildFootprint cannot verify source, freshness or completeness. See [formats](docs/FORMATS.md) and [upgrade roadmap](docs/UPGRADE-ROADMAP.md).
 
-## Privacy and safe comparison
+## Receipt integrity and safe comparison
+
+Each new GUI receipt records BASELINE.sha256 over its profile and before snapshot. Successful Finish writes RECEIPT.sha256 over seven fixed members. Verify receipt or buildfootprint.exe verify-receipt --receipt PATH checks integrity read-only. Missing, legacy or changed evidence is explicitly refused; anyone able to alter a local folder can recompute hashes, so these are not signatures or proof of authenticity.
+
 
 Profile files contain the selected paths and aliases. Snapshots contain local volume/file identifiers, alias and measurement times; neither is encrypted or anonymized by default. Choose a private workspace, not a shared directory. Redacted HTML/JSON omit path/volume/file IDs, aliases and absolute times but still reveal usage and deltas. Do not share raw Docker exports: they may contain tags, names or descriptions. The app extracts specific metrics and never stores the raw export in the receipt.
 
@@ -60,7 +67,9 @@ cargo clippy --all-targets --locked --jobs 2 -- -D warnings
 cargo test --locked --jobs 2
 cargo build --release --locked --jobs 2
 python scripts/verify.py
+python scripts/check_receipt_integrity.py
 python scripts/check_native_gui.py  # Windows only
+python scripts/check_native_ui.py   # Windows only
 ```
 
-Linux supports offline import, diff and demo; native capture/GUI is Windows-only. Real Docker Desktop/WSL is not tested. See [validation and limits](docs/VALIDATION.md) and [research](docs/RESEARCH.md). The Preview executable is unsigned. License: [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
+Linux supports offline import, diff and demo; native capture/GUI is Windows-only. Tagged v0.2.0 independently exercised real Linux Engine API 1.47, 1.52, 1.54, CLI and selected Buildx records in an isolated hosted Linux test; Stable CI retains that test. Live Windows Docker Desktop/WSL capture is unsupported and not tested. See [validation and limits](docs/VALIDATION.md) and [research](docs/RESEARCH.md). The Windows executable is unsigned. License: [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).

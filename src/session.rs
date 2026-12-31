@@ -1,4 +1,4 @@
-use crate::{capture, decode, local, now, render, tag, validate, Args, Snap, R};
+use crate::{capture, decode, integrity, local, now, render, tag, validate, Args, Snap, R};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -126,6 +126,7 @@ pub fn begin(ws: &str, p: &Profile, exports: &Exports) -> R<String> {
     fs::create_dir(&checked).map_err(|_| "cannot create new receipt folder")?;
     write(&checked.join("profile.json"), &json(p)?)?;
     write(&checked.join("before.json"), &json(&s)?)?;
+    integrity::seal_baseline(&checked)?;
     Ok(id)
 }
 fn receipt(ws: &str, id: &str) -> R<PathBuf> {
@@ -144,24 +145,33 @@ fn receipt(ws: &str, id: &str) -> R<PathBuf> {
 }
 pub fn resume_profile(ws: &str, id: &str) -> R<Profile> {
     let d = receipt(ws, id)?;
-    let p: Profile = serde_json::from_str(&file(&d.join("profile.json"))?)
-        .map_err(|_| "invalid receipt profile")?;
+    let (profile, _) = integrity::baseline(&d)?;
+    let p: Profile = serde_json::from_str(&profile).map_err(|_| "invalid receipt profile")?;
     p.validate()?;
     Ok(p)
 }
 pub fn finish(ws: &str, id: &str, p: &Profile, exports: &Exports) -> R<PathBuf> {
     let d = receipt(ws, id)?;
-    if resume_profile(ws, id)? != *p {
+    let (profile, before) = integrity::baseline(&d)?;
+    let recorded: Profile =
+        serde_json::from_str(&profile).map_err(|_| "invalid baseline profile")?;
+    if recorded != *p {
         return Err("profile changed: resume the receipt's original configuration".into());
     }
-    for n in ["after.json", "receipt.html", "share.html", "share.json"] {
-        if fs::symlink_metadata(d.join(n)).is_ok() {
+    for n in [
+        "after.json",
+        "receipt.html",
+        "share.html",
+        "share.json",
+        integrity::COMPLETE,
+    ] {
+        if integrity::present(&d, n)? {
             return Err(
                 "receipt already finished or incomplete; existing evidence is preserved".into(),
             );
         }
     }
-    let a = decode(&file(&d.join("before.json"))?)?;
+    let a = decode(&before)?;
     let b = observe(p, exports)?;
     let full = render(&a, &b, "html", false)?;
     let share = render(&a, &b, "html", true)?;
@@ -170,6 +180,7 @@ pub fn finish(ws: &str, id: &str, p: &Profile, exports: &Exports) -> R<PathBuf> 
     write(&d.join("receipt.html"), &full)?;
     write(&d.join("share.html"), &share)?;
     write(&d.join("share.json"), &share_json)?;
+    integrity::seal_complete(&d)?;
     Ok(d)
 }
 pub fn history(ws: &str) -> R<Vec<String>> {
@@ -198,13 +209,21 @@ pub fn history(ws: &str) -> R<Vec<String>> {
             && fs::symlink_metadata(d.join("after.json"))
                 .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
         {
-            "saved outputs"
+            if integrity::present(&d, integrity::COMPLETE).unwrap_or(false) {
+                "saved outputs / manifest present (unverified)"
+            } else {
+                "saved outputs / legacy or unsealed"
+            }
         } else if fs::symlink_metadata(d.join("after.json")).is_ok() {
             "incomplete outputs"
         } else if fs::symlink_metadata(d.join("before.json"))
             .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
         {
-            "baseline present"
+            if integrity::present(&d, integrity::BASE).unwrap_or(false) {
+                "baseline present / manifest present (unverified)"
+            } else {
+                "baseline present / legacy or unsealed"
+            }
         } else {
             "incomplete"
         };
@@ -213,4 +232,9 @@ pub fn history(ws: &str) -> R<Vec<String>> {
     out.sort_unstable_by(|a, b| b.cmp(a));
     out.truncate(80);
     Ok(out)
+}
+
+pub fn verify_selected(ws: &str, id: &str) -> R<&'static str> {
+    let d = receipt(ws, id)?;
+    integrity::verify(as_str(&d)?)
 }

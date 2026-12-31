@@ -1,5 +1,5 @@
 """Independent Windows interaction smoke using only the launched application's handles."""
-import argparse, ctypes as C, json, os, pathlib as P, subprocess, tempfile, time
+import argparse, ctypes as C, hashlib, json, os, pathlib as P, subprocess, tempfile, time
 from ctypes import wintypes as W
 ap=argparse.ArgumentParser(); ap.add_argument("--exe",type=P.Path,default=P.Path("target/release/buildfootprint.exe"));ap.add_argument("--temp-parent",type=P.Path);a=ap.parse_args()
 if os.name!="nt":raise SystemExit("Windows only")
@@ -58,12 +58,20 @@ with tempfile.TemporaryDirectory(dir=a.temp_parent) as tmp:
   click(h,102);assert "Baseline recorded" in status(h),status(h)
   id=get_edit(h,220);d=work/id;assert (d/"before.json").is_file();assert get_edit(h,204)=="" and get_edit(h,208)==""
   baseline=json.loads((d/"before.json").read_text(encoding="utf8"));assert baseline["engine"]["modern"]["image"]["bytes"]==400000000
+  expected="".join(f"{hashlib.sha256((d/n).read_bytes()).hexdigest()}  {n}\n" for n in ("profile.json","before.json")).encode()
+  assert (d/"BASELINE.sha256").read_bytes()==expected
+  click(h,106);assert "Baseline: SHA-256" in status(h),status(h)
+
  finally:close(p,h)
  # Real reopen, history, resume, fresh capture and independent diff evidence.
  with f.open("ab") as out:out.write(b"B"*65536)
  p,h=start(work)
  try:
   click(h,105);assert id in status(h) and "baseline present" in status(h),status(h)
+  saved_before=(d/"before.json").read_bytes()
+  (d/"before.json").write_bytes(saved_before+b" ")
+  set_edit(h,220,id);click(h,104);assert "baseline contents differ" in status(h),status(h)
+  (d/"before.json").write_bytes(saved_before)
   set_edit(h,220,id);click(h,104);assert "restored" in status(h) and get_edit(h,203)==str(f),status(h)
   set_edit(h,201,"changed-alias");click(h,103);assert "profile changed" in status(h),status(h)
   click(h,104);assert get_edit(h,201)=="private-test-alias"
@@ -77,6 +85,14 @@ with tempfile.TemporaryDirectory(dir=a.temp_parent) as tmp:
    payload=(d/name).read_text(encoding="utf8")
    assert "private-test-alias" not in payload and "local-test-engine" not in payload and str(work) not in payload
   full=(d/"after.json").read_bytes();click(h,103);assert "already finished" in status(h);assert full==(d/"after.json").read_bytes()
+  expected="".join(f"{hashlib.sha256((d/n).read_bytes()).hexdigest()}  {n}\n" for n in ("profile.json","before.json","BASELINE.sha256","after.json","receipt.html","share.html","share.json")).encode()
+  assert (d/"RECEIPT.sha256").read_bytes()==expected
+  click(h,106);assert "Complete receipt: SHA-256" in status(h),status(h)
+  saved_share=(d/"share.html").read_bytes();(d/"share.html").write_bytes(saved_share+b"!")
+  click(h,106);assert "completed receipt contents differ" in status(h),status(h)
+  assert (d/"share.html").read_bytes()==saved_share+b"!"
+  (d/"share.html").write_bytes(saved_share)
+  click(h,106);assert "Complete receipt: SHA-256" in status(h),status(h)
   click(h,105);assert "saved outputs" in status(h)
  finally:close(p,h)
-print("PASS: native Win32 Save + overwrite guard, Start, fresh export clearing, Close/Reopen, History, Resume, scope conflict, Finish, independent +65,536 VHD and +12,345 modern Engine bytes, redaction, double-finish guard.")
+print("PASS: native Win32 Save + overwrite guard, Start, fresh export clearing, Close/Reopen, History, Resume, scope conflict, Finish, independent +65,536 VHD and +12,345 modern Engine bytes, redaction, double-finish guard, real manifest hashes and GUI verification, baseline and report tamper refusal.")

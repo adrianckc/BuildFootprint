@@ -4,11 +4,11 @@ P=pathlib.Path
 root=P(__file__).resolve().parents[1]
 ap=argparse.ArgumentParser()
 ap.add_argument("--exe",type=P,default=root/"target/release/buildfootprint.exe")
-ap.add_argument("--output",type=P,default=root/"dist/BuildFootprint-0.2.0-preview-windows-x64.zip")
+ap.add_argument("--output",type=P,default=root/"dist/BuildFootprint-1.0.0-windows-x64.zip")
 args=ap.parse_args();exe=args.exe.resolve(); archive=args.output.resolve()
 archive.parent.mkdir(parents=True,exist_ok=True)
 def digest(b):return hashlib.sha256(b).hexdigest()
-sources=["Open BuildFootprint.cmd","README.md","README.zh-HK.md","LICENSE-MIT","LICENSE-APACHE","THIRD-PARTY.md"]
+sources=["Open BuildFootprint.cmd","CHANGELOG.md","README.md","README.zh-HK.md","LICENSE-MIT","LICENSE-APACHE","THIRD-PARTY.md"]
 for d in ("docs","examples","third-party"):
  sources.extend(str(p.relative_to(root).as_posix()) for p in sorted((root/d).rglob("*")) if p.is_file())
 files={s:(root/s).read_bytes() for s in sources}
