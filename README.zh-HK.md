@@ -14,7 +14,7 @@ History 可以列出你指定 workspace 嘅紀錄，未完成會顯示 baseline 
 
 ## 改善功能
 
-- 支援舊 Engine API 格式、新 v1.52–1.57 typed usage 格式；image、container、volume、Engine cache 分開。Buildx 係你選定嘅 builder，shared/private 分開，唔可以將各層數字相加。
+- 支援舊 Engine API 格式、新 v1.52–1.57 typed usage 格式；image、container、volume、Engine cache 分開。Buildx 係你選定嘅 builder，shared/private 分開，唔可以將各層數字相加。Buildx JSON 亦可能係四捨五入嘅 SI 大小，會標示 approximate，唔會同精確 bytes 比較。
 - 同一 scope、同一 volume、同一 VHD 檔案、同一 Engine 來源先可比較相應差值。API／storage backend 變更、缺少資料或來源衝突顯示 unknown/not comparable。
 - `share.html`、`share.json` 移除路徑、本機識別碼、alias 同絕對時間，但仍有使用量及差值，分享前檢查。
 - **唔會連真實 Docker、開 WSL、bootstrap builder、讀 VM 內容、掃全機或清空任何東西。** Live capture 目前刻意封鎖；官方 Desktop running 狀態唔代表 backend 一定唔會被喚醒。請自行提供由已開啟本地環境取得嘅匯出檔。

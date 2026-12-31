@@ -149,6 +149,8 @@ pub struct Builder {
     pub private_bytes: u64,
     pub shared_bytes: u64,
     pub records: u64,
+    #[serde(default)]
+    pub rounded: bool,
 }
 fn number(v: &Value) -> R<u64> {
     let n: u64 = match v {
@@ -163,6 +165,43 @@ fn number(v: &Value) -> R<u64> {
         return Err("metric exceeds signed range".into());
     }
     Ok(n)
+}
+fn human_size_bytes(display: &str) -> R<u64> {
+    let cut = display
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .ok_or("missing Docker size unit")?;
+    let token = &display[..cut];
+    let unit = display[cut..].trim();
+    let factor: u128 = match unit {
+        "B" => 1,
+        "kB" | "KB" => 1_000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        "TB" => 1_000_000_000_000,
+        "PB" => 1_000_000_000_000_000,
+        _ => return Err("unsupported Docker size unit".into()),
+    };
+    let (whole, frac) = token.split_once('.').unwrap_or((token, ""));
+    if whole.is_empty()
+        || frac.len() > 12
+        || !whole.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit())
+    {
+        return Err("invalid Docker size".into());
+    }
+    let n: u64 = whole.parse().map_err(|_| "invalid Docker size")?;
+    let decimals: u64 = if frac.is_empty() {
+        0
+    } else {
+        frac.parse().map_err(|_| "invalid Docker size")?
+    };
+    let rounded: u64 = (u128::from(n) * factor
+        + u128::from(decimals) * factor / 10u128.pow(frac.len() as u32))
+    .try_into()
+    .map_err(|_| "Docker size overflow")?;
+    if rounded > i64::MAX as u64 {
+        return Err("metric exceeds signed range".into());
+    }
+    Ok(rounded)
 }
 pub fn engine(s: &str, scope: &str) -> R<Engine> {
     let mut entries = serde_json::Deserializer::from_str(s)
@@ -191,40 +230,7 @@ pub fn engine(s: &str, scope: &str) -> R<Engine> {
                 .and_then(Value::as_str)
                 .ok_or("missing Images Size")?
                 .trim();
-            let cut = display
-                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-                .ok_or("missing Docker size unit")?;
-            let token = &display[..cut];
-            let unit = display[cut..].trim();
-            let factor: u128 = match unit {
-                "B" => 1,
-                "kB" | "KB" => 1_000,
-                "MB" => 1_000_000,
-                "GB" => 1_000_000_000,
-                "TB" => 1_000_000_000_000,
-                "PB" => 1_000_000_000_000_000,
-                _ => return Err("unsupported Docker size unit".into()),
-            };
-            let (whole, frac) = token.split_once('.').unwrap_or((token, ""));
-            if whole.is_empty()
-                || frac.len() > 12
-                || !whole
-                    .bytes()
-                    .chain(frac.bytes())
-                    .all(|b| b.is_ascii_digit())
-            {
-                return Err("invalid Docker size".into());
-            }
-            let n: u64 = whole.parse().map_err(|_| "invalid Docker size")?;
-            let decimals: u64 = if frac.is_empty() {
-                0
-            } else {
-                frac.parse().map_err(|_| "invalid Docker size")?
-            };
-            let rounded = (u128::from(n) * factor
-                + u128::from(decimals) * factor / 10u128.pow(frac.len() as u32))
-            .try_into()
-            .map_err(|_| "Docker size overflow")?;
+            let rounded = human_size_bytes(display)?;
             let images = row.get("TotalCount").map(number).transpose()?;
             out = Some(Engine {
                 scope: tag(scope)?,
@@ -345,6 +351,7 @@ pub fn builder(s: &str, scope: &str) -> R<Builder> {
         private_bytes: 0,
         shared_bytes: 0,
         records: 0,
+        rounded: false,
     };
     let mut ids = HashSet::new();
     for item in serde_json::Deserializer::from_str(s)
@@ -360,7 +367,14 @@ pub fn builder(s: &str, scope: &str) -> R<Builder> {
         if !ids.insert(id.to_owned()) {
             return Err("duplicate Buildx ID; refusing ambiguous sum".into());
         }
-        let size = number(row.get("Size").ok_or("missing Buildx Size")?)?;
+        let raw = row.get("Size").ok_or("missing Buildx Size")?;
+        let size = match raw {
+            Value::String(t) if !t.bytes().all(|b| b.is_ascii_digit()) => {
+                a.rounded = true;
+                human_size_bytes(t.trim())?
+            }
+            _ => number(raw)?,
+        };
         let shared = row
             .get("Shared")
             .and_then(Value::as_bool)
@@ -370,7 +384,10 @@ pub fn builder(s: &str, scope: &str) -> R<Builder> {
         } else {
             &mut a.private_bytes
         };
-        *sum = sum.checked_add(size).ok_or("Buildx byte sum overflow")?;
+        *sum = sum
+            .checked_add(size)
+            .filter(|n| *n <= i64::MAX as u64)
+            .ok_or("Buildx byte sum overflow")?;
         a.records += 1;
     }
     Ok(a)
@@ -405,6 +422,7 @@ pub fn validate(s: &Snap) -> R<()> {
         && (s.window_start_ms.is_some()
             || s.engine_read_ms.is_some()
             || s.builder_read_ms.is_some()
+            || s.builder.as_ref().is_some_and(|x| x.rounded)
             || s.engine
                 .as_ref()
                 .is_some_and(|x| x.modern.is_some() || x.source.is_some()))
@@ -544,6 +562,8 @@ pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
         .is_some_and(|(a, b)| a.scope == b.scope && a.kind() == b.kind() && a.source == b.source);
     let (c, d) = (a.builder.as_ref(), b.builder.as_ref());
     let cmatch = c.zip(d).is_some_and(|(a, b)| a.scope == b.scope);
+    let byte_match = cmatch && c.zip(d).is_some_and(|(a, b)| a.rounded == b.rounded);
+    let rounded = c.is_some_and(|a| a.rounded) || d.is_some_and(|b| b.rounded);
     let mut rows = vec![
         row(
             "host_free",
@@ -610,21 +630,29 @@ pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
         ),
         row(
             "buildx_private",
-            "Buildx private record sizes",
+            if rounded {
+                "Buildx private record sizes (approx.)"
+            } else {
+                "Buildx private record sizes"
+            },
             "bytes",
             c.map(|x| x.private_bytes),
             d.map(|x| x.private_bytes),
-            cmatch,
-            "Sum of non-shared records for the named builder; not host free space.",
+            byte_match,
+            "Sum of non-shared records; human-unit input rounded, not host free space.",
         ),
         row(
             "buildx_shared",
-            "Buildx shared record sizes",
+            if rounded {
+                "Buildx shared record sizes (approx.)"
+            } else {
+                "Buildx shared record sizes"
+            },
             "bytes",
             c.map(|x| x.shared_bytes),
             d.map(|x| x.shared_bytes),
-            cmatch,
-            "May overlap with engine layers. Not a reclaimable-space promise.",
+            byte_match,
+            "Reported shared records; human-unit input rounded. Not a reclaimable-space promise.",
         ),
         row(
             "buildx_records",

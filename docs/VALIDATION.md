@@ -31,3 +31,5 @@ python scripts/benchmark.py          # Windows, wall time
 ```
 
 `scripts/check_report.py` optionally validates HTML in an already installed Chromium browser explicitly selected by the operator. `scripts/package.py` assembles an allow-listed release ZIP, verifies its member hashes and CRC, and writes SHA-256 sidecar and internal manifest. Preview does not claim code signing. Check ZIP digest when downloading; it is integrity evidence, not publisher authentication.
+
+Hosted Linux real Docker CLI exposed rounded SI Buildx Size strings (upstream v0.39.1); the new independent regression rejects unsupported units and separates approximate totals. Real hosted results must be checked against the exact CI commit. Windows Docker Desktop/WSL live support remains untested.

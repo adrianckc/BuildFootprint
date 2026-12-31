@@ -45,7 +45,10 @@ with tempfile.TemporaryDirectory(dir=args.temp_parent) as td:
  run("engine-import","--input",root/"examples/engine.json","--engine-id","old","--engine-api","1.57","--engine-store","classic",ok=False)
  run("engine-import","--input",root/"examples/engine-modern.json","--engine-id","local","--engine-api","1.47","--engine-store","classic",ok=False)
  buildx=json.loads(run("buildx-import","--input",root/"examples/buildx.jsonl","--builder-id","local"))
- assert buildx["private_bytes"]==104857600 and buildx["shared_bytes"]==31457280 and buildx["records"]==2
+ assert buildx["private_bytes"]==104857600 and buildx["shared_bytes"]==31457280 and buildx["records"]==2 and not buildx["rounded"]
+ P("rounded-buildx.jsonl").write_text('{"ID":"a","Size":"33.55MB","Shared":false}\n{"ID":"b","Size":"12.5kB","Shared":true}',encoding="utf8")
+ rounded=json.loads(run("buildx-import","--input","rounded-buildx.jsonl","--builder-id","local"))
+ assert rounded["private_bytes"]==33550000 and rounded["shared_bytes"]==12500 and rounded["rounded"]
 
  redacted=json.loads(run("demo","--format","json","--redact","yes"))
  assert redacted["scope"] is None and redacted["before_unix_ms"] is None and redacted["after_unix_ms"] is None

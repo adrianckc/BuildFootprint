@@ -96,7 +96,7 @@ fn reject_bad_buildx() {
         "",
         "{}",
         "[]",
-        r#"{"ID":"a","Size":"1.5GB","Shared":false}"#,
+        r#"{"ID":"a","Size":"1.5GiB","Shared":false}"#,
         r#"{"ID":"a","Size":1,"Shared":false} {"ID":"a","Size":1,"Shared":false}"#,
         r#"{"ID":"a","Size":18446744073709551615,"Shared":true} {"ID":"b","Size":1,"Shared":true}"#,
     ] {
@@ -266,4 +266,27 @@ fn strict_duplicate_input_keys_and_future_version_refused() {
         },
         "typed-api"
     ));
+}
+
+#[test]
+fn buildx_rounded_precision_and_comparison() {
+    let got = builder(
+        r#"{"ID":"a","Size":"33.55MB","Shared":false} {"ID":"b","Size":"12.5kB","Shared":true}"#,
+        "chosen",
+    )
+    .unwrap();
+    assert!(got.rounded);
+    assert_eq!((got.private_bytes, got.shared_bytes), (33_550_000, 12_500));
+    let (mut before, mut after) = (a(), b());
+    before.schema = 2;
+    after.schema = 2;
+    after.builder.as_mut().unwrap().rounded = true;
+    let r = compare(&before, &after).unwrap();
+    assert_eq!(r[7].change, None);
+    assert_eq!(r[8].change, None);
+    assert_eq!(r[9].change, Some(4));
+    before.builder.as_mut().unwrap().rounded = true;
+    let r = compare(&before, &after).unwrap();
+    assert_eq!(r[7].change, Some(134217728));
+    assert!(r[7].measure.contains("approx."));
 }

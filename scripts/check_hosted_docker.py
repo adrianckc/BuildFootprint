@@ -100,14 +100,29 @@ def cli_expected(data):
     }
 
 
+def buildx_size(raw):
+    if isinstance(raw, str) and not (raw.isascii() and raw.isdigit()):
+        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(B|kB|KB|MB|GB|TB|PB)", raw.strip())
+        need(m is not None, "unsupported real Buildx size units")
+        prefix = {"B": 0, "kB": 1, "KB": 1, "MB": 2, "GB": 3, "TB": 4, "PB": 5}[m[2]]
+        value = int(decimal.Decimal(m[1]) * 1000**prefix)
+        need(0 <= value <= 2**63 - 1, "real Buildx size out of range")
+        return value, True
+    value = count(raw)
+    need(value is not None, "missing real Buildx size")
+    return value, False
+
+
 def buildx_expected(data):
     rows = list(map(decode, data.splitlines()))
     need(len({r["ID"] for r in rows}) == len(rows), "ambiguous real Buildx records")
     need(all(isinstance(r["Shared"], bool) for r in rows), "real Buildx Shared flag unavailable")
+    measured = [(buildx_size(r["Size"]), r["Shared"]) for r in rows]
     return {
-        "private_bytes": sum(count(r["Size"]) for r in rows if r["Shared"] is False),
-        "shared_bytes": sum(count(r["Size"]) for r in rows if r["Shared"] is True),
+        "private_bytes": sum(size for (size, _), shared in measured if not shared),
+        "shared_bytes": sum(size for (size, _), shared in measured if shared),
         "records": len(rows),
+        "rounded": any(rounded for (_, rounded), _ in measured),
     }
 
 
@@ -273,7 +288,8 @@ def self_test():
     expected = cli_expected((ROOT / "examples/engine-summary.jsonl").read_bytes())
     need(expected["cli_approx_bytes"] == 314600000, "independent Decimal rounding oracle")
     expected = buildx_expected((ROOT / "examples/buildx.jsonl").read_bytes())
-    need(expected == {"private_bytes": 104857600, "shared_bytes": 31457280, "records": 2}, "Buildx oracle")
+    need(expected == {"private_bytes": 104857600, "shared_bytes": 31457280, "records": 2, "rounded": False}, "Buildx oracle")
+    need(buildx_expected(b'{"ID":"a","Size":"33.55MB","Shared":false}\n{"ID":"b","Size":"12.5kB","Shared":true}') == {"private_bytes":33550000,"shared_bytes":12500,"records":2,"rounded":True}, "rounded Buildx oracle")
     print("PASS independent export oracles on synthetic fixtures (NOT real Docker validation)")
 
 
