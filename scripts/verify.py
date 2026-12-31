@@ -24,9 +24,9 @@ def results(obj):return {r["key"]:r["change"] for r in obj["rows"]}
 with tempfile.TemporaryDirectory(dir=args.temp_parent) as td:
  t=P(td); os.chdir(t)
  demo=json.loads(run("demo","--format","json"))
- assert results(demo)==dict(host_free=-805306368,vhd_length=536870912,vhd_alloc=536870912,engine_layers=268435456,engine_images=1,engine_shared=1,engine_summary_approx=None,buildx_private=134217728,buildx_shared=134217728,buildx_records=4)
+ assert {k:v for k,v in results(demo).items() if not k.startswith(("engine_image_","engine_container_","engine_volume_","engine_cache_"))}==dict(host_free=-805306368,vhd_length=536870912,vhd_alloc=536870912,engine_layers=268435456,engine_images=1,engine_shared=1,engine_summary_approx=None,buildx_private=134217728,buildx_shared=134217728,buildx_records=4)
  run("demo","--format","html","--out","sample.html");html=P("sample.html").read_text(encoding="utf8");tags=Tags();tags.feed(html)
- assert tags.tags.count("table")==4 and "SYNTHETIC EXAMPLE" in html and not {"img","script","iframe","link"}.intersection(tags.tags)
+ assert tags.tags.count("table")==5 and "SYNTHETIC EXAMPLE" in html and not {"img","script","iframe","link"}.intersection(tags.tags)
  run("demo","--out","sample.html",ok=False);assert P("sample.html").read_text(encoding="utf8")==html
  before=read(root/"examples/before.json");after=read(root/"examples/after.json");write(P("before.json"),before)
  after["engine"]["scope"]="other-engine";after["builder"]=None;after["vhd"]["identity"]="replaced";write(P("changed.json"),after)
@@ -35,7 +35,18 @@ with tempfile.TemporaryDirectory(dir=args.temp_parent) as td:
  after["scope"]="other";write(P("changed.json"),after);run("diff","--before","before.json","--after","changed.json",ok=False)
  run("diff","--before","before.json","--after","before.json",ok=False)
  after["scope"]=before["scope"];after["free_bytes"]=2**64-1;write(P("changed.json"),after);run("diff","--before","before.json","--after","changed.json",ok=False)
- run("prune",ok=False);run("compact",ok=False)
+ run("prune",ok=False);run("compact",ok=False);run("live-capture",ok=False)
+ modern=json.loads(run("engine-import","--input",root/"examples/engine-modern.json","--engine-id","local","--engine-api","1.57","--engine-store","containerd"))
+ assert modern["modern"]["image"]["bytes"]==400000000 and modern["modern"]["cache"]["bytes"]==3000 and modern["modern"]["volume"] is None
+ transitional=json.loads(run("engine-import","--input",root/"examples/engine-transition.json","--engine-id","old","--engine-api","1.52","--engine-store","classic"))
+ assert transitional["modern"]["transitional"] and transitional["modern"]["image"]["bytes"]==500000000 and transitional["layers_size"] is None
+ run("engine-import","--input",root/"examples/engine-modern.json","--engine-id","local","--engine-api","1.47","--engine-store","classic",ok=False)
+ buildx=json.loads(run("buildx-import","--input",root/"examples/buildx.jsonl","--builder-id","local"))
+ assert buildx["private_bytes"]==104857600 and buildx["shared_bytes"]==31457280 and buildx["records"]==2
+
+ redacted=json.loads(run("demo","--format","json","--redact","yes"))
+ assert redacted["scope"] is None and redacted["before_unix_ms"] is None and redacted["after_unix_ms"] is None
+
  if os.name=="nt":
   disk=str(t.anchor)
   def snap(out,*extra,ok=True):return run("snapshot","--disk",disk,"--scope","native-smoke","--out",out,*extra,ok=ok)

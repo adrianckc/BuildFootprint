@@ -1,31 +1,27 @@
-# Evidence contracts (schema 1)
+# Evidence contracts (schema 2)
 
-## Inputs you already have
+BuildFootprint reads schema 1 and 2 snapshots. A schema 2 snapshot has the same scope, origin, disk/file identities, available host bytes and optional engine/builder observations as schema 1. It adds optional `window_start_ms`, `engine_read_ms` and `builder_read_ms`; `captured_unix_ms` is capture completion. A file read timestamp does **not** authenticate export time. Clocks and observation windows must be ordered. Imported fields may not come from different periods or machines; aliases are operator assertions.
 
-The Windows host is measured directly. Optional Docker evidence is a file import; there is **no** connection, discovery, Docker context switching or process launch. Keep the same intended machine, alias, local engine, builder and filtering on both sides. Use fresh, unfiltered exports taken next to each capture. Raw export files may contain private repository tags, descriptions, image IDs and volume names: do not publish them. Unselected fields are ignored, not preserved in the snapshot.
+## Offline format adapters
+
+Use already-existing, recently obtained, unfiltered local reports from sources that you personally know are awake and selected. The tool does not run Docker. Only selected metrics are retained.
 
 | Input | Accepted | Output |
 |---|---|---|
-| Engine classic API object | `LayersSize` in bytes; optional `Images` array with `SharedSize` per image | Layer bytes; image count; count of images reporting shared bytes. Missing, null or sentinel -1 is unknown. Never adds overlapping shared bytes. |
-| Engine CLI JSON objects | UTF-8 JSON rows from `docker system df --format '{{json .}}'` with Images `Type`, SI `Size` and optional `TotalCount` | Rounded approximate image bytes, separate from exact API bytes. Unknown shared count. Sizes with unrecognized units are rejected. |
-| Buildx JSON stream | Complete exported JSON objects with unique `ID`, unsigned integer or digit-string `Size` in bytes, Boolean `Shared` | Per-builder sums of shared versus private record sizes plus count. Duplicate IDs, rounded sizes, missing Shared flags and blank exports are rejected. Blank may mean a failed capture. |
-| File metadata | One selected local .vhd/.vhdx file **on the chosen disk** | File identity (volume serial, file ID and creation timestamp), logical file length and OS-reported allocation. A nonexistent leaf or sharing violation returns unknown where information is unavailable. |
+| Classic Engine API object | `LayersSize` bytes; optional `Images[].SharedSize`, compatible with v1.47 | Engine layer bytes, image count, count reporting shared bytes. Duplicate shared layer sizes are not summed. |
+| Transitional v1.52 | `ImageUsage`, `ContainerUsage`, `VolumeUsage`, `BuildCacheUsage` plus optional legacy fields | Typed usage takes precedence; legacy fields are ignored, not added or substituted. |
+| Modern v1.53–1.57 | Same typed usage objects without legacy fields; `TotalSize`, `TotalCount`, `ActiveCount` optional per object | Twelve independent aggregate rows. A missing object or field is null, not zero. `Reclaimable` and `Items` contents are not retained. |
+| Engine CLI JSON rows | Existing UTF-8 output of `docker system df --format '{{json .}}'`, Images row with SI Size, optional TotalCount | Rounded approximate image bytes, separate from API measurements. |
+| Buildx JSON stream | Existing complete NDJSON export of `docker buildx du --format=json` for one builder. Unique ID, unsigned byte size or digit-string, Boolean Shared. | Counts and separate private/shared record-size sums; raw records discarded. Empty export is ambiguous and refused. |
 
-UTF-8 with or without BOM; maximum 8 MiB per input. Missing inputs are not inferred from another layer. Do not pass `docker system df -v` human tables, JSON arrays in place of row streams, aggregate multi-builder exports or a URL. Human aliases must be 1–72 ASCII letters, digits, dot, dash, underscore or colon. Do not put secrets or machine names in labels. Never set the same alias for two different engines.
+The official [v1.57 typed schema](https://docs.docker.com/reference/api/engine/version/v1.57/operations/SystemDataUsage/) is used for modern fields. Fixtures are independently derived from the documented shape, not samples of a real Docker Desktop run. Source declarations `--engine-api 1.47 ... 1.57` or `cli` and `--engine-store classic|containerd|windowsfilter|unknown` must be supplied together. A transition with both legacy and typed fields can only be declared 1.52. A declaration conflicts with a newer/older unsupported shape when validation detects a version mismatch. The tool doesn't negotiate an API version or check the store. Same declared kind/version/store is required if either capture declared them; if neither did, comparison is by kind and alias only, and cannot prove identity.
 
-### Safe offline rehearsal
+JSON imports have an 8 MiB size limit. Duplicate key/record IDs, overflow, unsupported format/unit, invalid relationships (active > total), incompatible declarations and invalid scope are refused. Null, missing and signed sentinel -1 for documented Engine counters are unknown. Exact nonnegative metrics fit signed 64-bit storage. Host available bytes and VHD bytes are measured directly via Windows APIs; VHD allocation is not storage-device blocks. Relative local paths use the process working directory; absolute paths are recommended for saved profiles.
 
-In the extracted package, the files under `examples` contain synthetic evidence only:
+## Receipts and sharing
 
-```powershell
-.\buildfootprint.exe snapshot --disk C:\ --scope trial --out trial.json --engine-json examples\engine-summary.jsonl --engine-id local-demo --buildx-json examples\buildx.jsonl --builder-id demo-builder
-.\buildfootprint.exe diff --before examples\before.json --after examples\after.json --format json
-```
+Each JSON diff row has key, measure, unit, before, after, signed change or null, note, and status (`observed`, `missing`, `conflicting_scope_or_source`). Changes are temporal observations, not causal allocation to a build. New modern rows coexist with classic rows and Buildx rows; never sum cross-layer measurements. JSON values are byte counts unless specifically marked count; HTML display is rounded to KiB/MiB/GiB. CLI image metrics are already approximate on input.
 
-This first command produces a **real local host** measurement paired with explicitly synthetic imported records. Use it to learn the input format, not to describe an actual build. For a fully synthetic rehearsal, use `demo`. BuildFootprint cannot attest the age, source or authenticity of imported data. Docker documentation describes exports for users who already know a local engine is awake. Do not run Docker/WSL solely to fill in an unknown value.
+GUI profile names are local aliases. The specified workspace contains immutable `profile-NAME.json` and `receipt-TIME-NAME` directories. A baseline directory contains profile + before snapshot; completed receipts contain after snapshot, private HTML and redacted HTML/JSON. A failure can leave a partial receipt; existing files remain preserved. Do not use the partial receipt as completed. History lists up to 80 receipts from a deliberately selected workspace (too-large directories are refused); it is a convenience list, not forensic attestation. Report rendering is offline, with no external assets. Redacted mode omits local aliases, exact times and path/volume/file identity, but does not erase measurement values.
 
-### Receipt and differences
-
-See `examples/before.json` and `examples/after.json` for literal schema-1 examples. Unknown optional layers/measurements are null. Host `free_bytes` is available to the caller (not disk capacity). Numeric measurements are unsigned and at most signed-64-bit maximum. Use `captured_unix_ms` (host UTC epoch milliseconds) to order host observations, not as the source timestamp for an imported export. The comparison checks experiment scope, opaque local volume ID and live/synthetic origin; it additionally checks comparable per-layer identities. These are consistency checks, **not cryptographic evidence or hardware attestation**. Cloned volumes and reassigned aliases can still collide.
-
-JSON diff contains a `rows` array: `key`, `measure`, `unit` (bytes or count), `before`, `after`, signed `change` or null, `note`. Values in HTML are rounded for readability (binary KiB/MiB/GiB). Use JSON for exact byte-level comparisons; the CLI summary image metric is approximate even when represented as an integer. Counts are never treated as bytes.
+Examples under `examples` are synthetic. Using synthetic Engine imports with native host capture rehearses the file format and **does not establish actual Docker data**.

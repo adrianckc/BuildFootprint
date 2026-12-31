@@ -10,14 +10,15 @@ ap.add_argument("--screenshot",type=P,help="optional desktop synthetic receipt s
 a=ap.parse_args()
 with tempfile.TemporaryDirectory(dir=a.temp_parent) as folder:
  p=P(folder).resolve()/"report.html"
- subprocess.run([str(a.exe.resolve()),"demo","--format","html","--out",str(p)],check=True)
+ root=P(__file__).resolve().parents[1]
+ subprocess.run([str(a.exe.resolve()),"diff","--before",str(root/"examples/modern-before.json"),"--after",str(root/"examples/modern-after.json"),"--format","html","--out",str(p)],check=True)
  with sync_playwright() as api:
   browser=api.chromium.launch(headless=True,executable_path=str(a.browser.resolve()),args=["--disable-background-networking","--disable-component-update","--no-first-run"])
   for width in (1200,390):
    ctx=browser.new_context(viewport={"width":width,"height":980},offline=True,color_scheme="light")
    page=ctx.new_page();requests=[];page.on("request",lambda r:requests.append(r.url))
    page.goto(p.as_uri());assert page.title()=="BuildFootprint — storage receipt"
-   assert page.locator("table").count()==4 and page.locator("tbody tr").count()==10
+   assert page.locator("table").count()==5 and page.locator("tbody tr").count()==22
    assert page.get_by_text("SYNTHETIC EXAMPLE",exact=False).count()==1
    assert page.get_by_text("-768.00 MiB",exact=True).count()==1
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -25,5 +26,5 @@ with tempfile.TemporaryDirectory(dir=a.temp_parent) as folder:
    assert all(url.startswith("file:") for url in requests),requests
    if width==1200 and a.screenshot:
     a.screenshot.parent.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(a.screenshot),full_page=True)
-   ctx.close();print(f"PASS: offline HTML {width}px, 4 tables, 10 measurements, signed delta, details and no external resources")
+   ctx.close();print(f"PASS: offline HTML {width}px, 5 tables, 22 measurements, signed delta, details and no external resources")
   browser.close()

@@ -25,3 +25,7 @@ jobs:
         run: cargo +1.101.0 build --release --locked --jobs 2
       - name: Golden CLI and native host smoke
         run: python scripts/verify.py
+
+      - name: Native Windows receipt workflow
+        if: runner.os == 'Windows'
+        run: python scripts/check_native_gui.py

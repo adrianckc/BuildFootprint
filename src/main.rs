@@ -1,16 +1,24 @@
+#[cfg(windows)]
+mod gui;
 mod local;
 mod model;
 mod report;
+#[cfg(windows)]
+mod session;
 use model::*;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
-const HELP: &str = r#"BuildFootprint 0.1.0 Preview | Offline build-storage receipts
+const HELP: &str = r#"BuildFootprint 0.2.0 Preview | Offline build-storage receipts
   buildfootprint snapshot --disk C:\ --scope NAME --out before.json
     [--vhd C:\example\disk.vhdx] [--engine-json engine.json --engine-id LOCAL_ALIAS]
+    [--engine-api 1.57 --engine-store containerd]
     [--buildx-json buildx.jsonl --builder-id LOCAL_ALIAS]
   buildfootprint diff --before before.json --after after.json
-    [--format text|html|json] [--out NEW_FILE]
-  buildfootprint demo [--format text|html|json] [--out NEW_FILE]
+    [--format text|html|json] [--out NEW_FILE] [--redact yes]
+  buildfootprint demo [--format text|html|json] [--out NEW_FILE] [--redact yes]
+  buildfootprint gui [--workspace EXISTING_LOCAL_FOLDER]
+  buildfootprint buildx-import --input FILE --builder-id ALIAS
+  buildfootprint engine-import --input FILE --engine-id ALIAS [--engine-api 1.57 --engine-store containerd]
 Capture before a build, repeat after it, then diff. Snapshots are Windows-only;
 offline diff and demo are portable. No Docker/WSL/VM connections or commands.
 Local exports are optional. Off-host data must not be used. Unknown is not zero.
@@ -44,23 +52,37 @@ fn imported<T>(m: &Args, p: &str, id: &str, f: impl Fn(&str, &str) -> R<T>) -> R
 }
 #[cfg(windows)]
 fn capture(m: &Args) -> R<Snap> {
-    use std::time::{SystemTime, UNIX_EPOCH};
+    let start = now()?;
     let scope = tag(get(m, "--scope")?)?;
-    let engine = imported(m, "--engine-json", "--engine-id", engine)?;
+    let mut engine = imported(m, "--engine-json", "--engine-id", engine)?;
+    if let Some(ref mut e) = engine {
+        apply_source(e, m)?
+    } else if m.contains_key("--engine-api") || m.contains_key("--engine-store") {
+        return Err("Engine declaration requires an export".into());
+    }
+    let engine_read_ms = if engine.is_some() { Some(now()?) } else { None };
     let builder = imported(m, "--buildx-json", "--builder-id", builder)?;
+    let builder_read_ms = if builder.is_some() {
+        Some(now()?)
+    } else {
+        None
+    };
     let (disk_id, free_bytes) = local::windows::host(get(m, "--disk")?)?;
     let vhd = m
         .get("--vhd")
         .map(|s| local::windows::vhd(s, &disk_id))
         .transpose()?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "clock predates epoch")?
-        .as_millis();
+    let done = now()?;
+    if done < start {
+        return Err("host clock moved backwards during capture".into());
+    }
     Ok(Snap {
-        schema: 1,
+        schema: 2,
         scope,
-        captured_unix_ms: now.try_into().map_err(|_| "clock out of range")?,
+        captured_unix_ms: done,
+        window_start_ms: Some(start),
+        engine_read_ms,
+        builder_read_ms,
         origin: "windows".into(),
         disk_id,
         free_bytes,
@@ -73,6 +95,35 @@ fn capture(m: &Args) -> R<Snap> {
 fn capture(_: &Args) -> R<Snap> {
     Err("native capture requires Windows; use demo or diff on this platform".into())
 }
+#[cfg(windows)]
+pub fn now() -> R<u64> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "clock predates epoch")?
+        .as_millis()
+        .try_into()
+        .map_err(|_| "clock out of range".into())
+}
+fn apply_source(e: &mut Engine, m: &Args) -> R<()> {
+    match (m.get("--engine-api"), m.get("--engine-store")) {
+        (None, None) => Ok(()),
+        (Some(api), Some(store)) => {
+            let s = EngineSource {
+                api: api.clone(),
+                store: store.clone(),
+            };
+            if !valid_source(&s, e.kind())
+                || (e.modern.as_ref().is_some_and(|m| m.transitional) && s.api != "1.52")
+            {
+                return Err("incompatible Engine source declaration".into());
+            }
+            e.source = Some(s);
+            Ok(())
+        }
+        _ => Err("supply both --engine-api and --engine-store".into()),
+    }
+}
 fn decode(s: &str) -> R<Snap> {
     let a: Snap = serde_json::from_str(s).map_err(|_| "invalid snapshot document")?;
     validate(&a)?;
@@ -84,7 +135,7 @@ fn run(x: &[String]) -> R<()> {
         return Ok(());
     }
     if x == ["--version"] {
-        println!("BuildFootprint 0.1.0 Preview");
+        println!("BuildFootprint 0.2.0 Preview");
         return Ok(());
     }
     let (cmd, tail) = x.split_first().unwrap();
@@ -99,6 +150,7 @@ fn run(x: &[String]) -> R<()> {
                     "--vhd",
                     "--engine-json",
                     "--engine-id",
+                    "--engine-api", "--engine-store",
                     "--buildx-json",
                     "--builder-id",
                 ],
@@ -114,9 +166,9 @@ fn run(x: &[String]) -> R<()> {
         }
         "diff" | "demo" => {
             let allowed = if cmd == "diff" {
-                &["--before", "--after", "--format", "--out"][..]
+                &["--before", "--after", "--format", "--out", "--redact"][..]
             } else {
-                &["--format", "--out"][..]
+                &["--format", "--out", "--redact"][..]
             };
             let m = parse(tail, allowed)?;
             let (a, b) = if cmd == "demo" {
@@ -130,9 +182,8 @@ fn run(x: &[String]) -> R<()> {
                     decode(&local::read(get(&m, "--after")?)?)?,
                 )
             };
-            let rows = compare(&a, &b)?;
-            let s=match m.get("--format").map(|s|s.as_str()).unwrap_or("text"){
- "html"=>report::html(&a,&b,&rows),"text"=>report::text(&rows),"json"=>serde_json::to_string_pretty(&serde_json::json!({"schema":1,"kind":"storage-diff","scope":a.scope,"origin":a.origin,"before_unix_ms":a.captured_unix_ms,"after_unix_ms":b.captured_unix_ms,"warning":report::WARNING,"rows":rows,"engine_scope_match":a.engine.as_ref().zip(b.engine.as_ref()).map(|(a,b)|a.scope==b.scope),"builder_scope_match":a.builder.as_ref().zip(b.builder.as_ref()).map(|(a,b)|a.scope==b.scope)})).map_err(|_|"could not encode report")?,_=>return Err("format must be text, html, or json".into())};
+            let redacted=match m.get("--redact").map(String::as_str){None=>false,Some("yes")=>true,_=>return Err("--redact accepts yes".into())};
+            let s=render(&a,&b,m.get("--format").map(String::as_str).unwrap_or("text"),redacted)?;
             if let Some(out) = m.get("--out") {
                 local::save(out, &s)?;
                 println!("Saved local report.");
@@ -140,9 +191,35 @@ fn run(x: &[String]) -> R<()> {
                 println!("{s}")
             }
         }
+        "engine-import"=>{
+          let m=parse(tail,&["--input","--engine-id","--engine-api","--engine-store"])?;
+          let mut e=engine(&local::read(get(&m,"--input")?)?,get(&m,"--engine-id")?)?;
+          apply_source(&mut e,&m)?;
+          println!("{}",serde_json::to_string_pretty(&e).map_err(|_|"could not encode import")?);
+        }
+        "buildx-import"=>{
+            let m=parse(tail,&["--input","--builder-id"])?;
+            let data=builder(&local::read(get(&m,"--input")?)?,get(&m,"--builder-id")?)?;
+            println!("{}",serde_json::to_string_pretty(&data).map_err(|_|"could not encode import")?);
+        }
+        "gui"=>{
+          let _m=parse(tail,&["--workspace"])?;
+          #[cfg(windows)] gui::open(_m.get("--workspace").map(String::as_str))?;
+          #[cfg(not(windows))] return Err("native Windows GUI unavailable on this platform".into());
+        }
+        "live-capture"=>return Err("experimental live capture is blocked: the non-wake and local-only acceptance gate has not passed; use offline imports".into()),
         _ => return Err("unknown command; see --help".into()),
     };
     Ok(())
+}
+fn render(a: &Snap, b: &Snap, format: &str, redacted: bool) -> R<String> {
+    let rows = compare(a, b)?;
+    let raw=match format{
+ "html"=>report::html_mode(a,b,&rows,redacted),
+ "text"=>report::text(&rows),
+ "json"=>serde_json::to_string_pretty(&serde_json::json!({"schema":2,"kind":"storage-diff","scope":if redacted{None}else{Some(&a.scope)},"origin":a.origin,"before_unix_ms":if redacted{None}else{Some(a.captured_unix_ms)},"after_unix_ms":if redacted{None}else{Some(b.captured_unix_ms)},"warning":report::WARNING,"redacted":redacted,"rows":rows,"capture":{"before_start_ms":if redacted{None}else{a.window_start_ms},"after_start_ms":if redacted{None}else{b.window_start_ms},"before_engine_import_read_ms":if redacted{None}else{a.engine_read_ms},"after_engine_import_read_ms":if redacted{None}else{b.engine_read_ms},"before_builder_import_read_ms":if redacted{None}else{a.builder_read_ms},"after_builder_import_read_ms":if redacted{None}else{b.builder_read_ms}},"attribution":"observed_not_causal"})).map_err(|_|"could not encode report")?,
+ _=>return Err("format must be text, html, or json".into())};
+    Ok(raw)
 }
 fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();

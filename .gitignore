@@ -3,3 +3,6 @@
 /.local/
 /work/
 *.pdb
+
+__pycache__/
+*.pyc

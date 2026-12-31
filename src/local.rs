@@ -78,11 +78,28 @@ pub fn path(p: &str, new: bool) -> R<PathBuf> {
 }
 pub fn read(p: &str) -> R<String> {
     let p = path(p, false)?;
-    let m = fs::metadata(&p).map_err(|_| "input unavailable")?;
+    #[cfg(windows)]
+    let f: File = {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(0x00200000)
+            .open(&p)
+            .map_err(|_| "cannot open input")?
+    };
+    #[cfg(not(windows))]
+    let f = File::open(&p).map_err(|_| "cannot open input")?;
+    let m = f.metadata().map_err(|_| "input unavailable")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err("input reparse handle refused".into());
+        }
+    }
     if !m.is_file() || m.len() > LIMIT {
         return Err("input must be a regular file of at most 8 MiB".into());
     }
-    let f = File::open(p).map_err(|_| "cannot open input")?;
     let mut s = Vec::new();
     f.take(LIMIT + 1)
         .read_to_end(&mut s)
@@ -239,15 +256,18 @@ pub mod windows {
             allocated: None,
         };
         path(s, true)?;
-        if !abs.exists() {
-            // check lexical/local policy even for missing files
-            path(s, true)?;
-            return Ok(empty);
+        let meta = match fs::symlink_metadata(&abs) {
+            Ok(m) => m,
+            Err(_) => return Ok(empty),
+        };
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 || meta.file_type().is_symlink() {
+            return Err("VHD reparse path refused".into());
         }
-        let p = path(s, false)?;
-        if !p.is_file() {
+        if !meta.is_file() {
             return Err("VHD path is not a regular file".into());
         }
+        let p = path(s, false)?;
         // FILE_READ_ATTRIBUTES only; no contents, mount, exclusive lock, or write access.
         let Ok(f) = OpenOptions::new()
             .access_mode(0x80)

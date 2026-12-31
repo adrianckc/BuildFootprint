@@ -1,26 +1,32 @@
 # BuildFootprint：一次 build 前後，硬碟空間有咩變？
 
-v0.1.0 Preview，Windows x64 免安裝 CLI。佢唔係另一個常駐資源監視器，亦唔會幫你清 cache。你做一次前後快照，就可以睇同一時段內，Windows 可用空間、指定 VHDX 檔案及已匯出嘅 Docker／Buildx 數據有咩分別。原始數字唔可以相加，亦唔證明變化係個 build 造成。
+**v0.2.0 Preview**，Windows x64 免安裝原生視窗及 CLI。佢唔係常駐監視器，亦唔會幫你清 cache。你做一次前後快照，就可以睇同一時段內，Windows 可用空間、指定 VHDX 檔案及已匯出嘅 Docker／Buildx 數據有咩分別。
 
-## 三步用法
+## 開始使用
 
-1. 解壓後可先開 `sample-report.html`，睇合成數據示範，唔需要 Docker。
-2. 喺解壓目錄開 PowerShell，打：
+1. 解壓，雙擊 `Open BuildFootprint.cmd`，指定一個現有嘅私人資料夾做 workspace，填 profile ID、磁碟路徑。VHDX 同 Engine／Buildx 已有匯出係選填。可用 Save profile 保留設定，下次 Load profile。
+2. **Start receipt**：擷取 baseline；如常做你自己嘅 build。程式唔會代你執行 build。
+3. 如有新 Docker／Buildx 匯出，喺 Finish 前填入新檔案（程式會清空上一輪匯入路徑）。按 **Finish receipt**，喺 receipt 資料夾開 `receipt.html`。
 
+History 可以列出你指定 workspace 嘅紀錄，未完成會顯示 baseline present。重開程式後填 Receipt ID，按 Resume receipt 恢復原設定。程式不覆蓋舊檔，遇到中途寫入失敗會保留現有檔案。
+
+免 Docker 示範：直接開壓縮檔入面嘅 `sample-report.html` 或 `sample-legacy-report.html`（全部合成資料，唔係真實 Docker）。
+
+## 改善功能
+
+- 支援舊 Engine API 格式、新 v1.52–1.57 typed usage 格式；image、container、volume、Engine cache 分開。Buildx 係你選定嘅 builder，shared/private 分開，唔可以將各層數字相加。
+- 同一 scope、同一 volume、同一 VHD 檔案、同一 Engine 來源先可比較相應差值。API／storage backend 變更、缺少資料或來源衝突顯示 unknown/not comparable。
+- `share.html`、`share.json` 移除路徑、本機識別碼、alias 同絕對時間，但仍有使用量及差值，分享前檢查。
+- **唔會連真實 Docker、開 WSL、bootstrap builder、讀 VM 內容、掃全機或清空任何東西。** Live capture 目前刻意封鎖；官方 Desktop running 狀態唔代表 backend 一定唔會被喚醒。請自行提供由已開啟本地環境取得嘅匯出檔。
+
+進階 CLI：
 ```powershell
 .\buildfootprint.exe snapshot --disk C:\ --scope my-build --out before.json
-# 如常做自己個 build，之後再打：
+# 自己做 build
 .\buildfootprint.exe snapshot --disk C:\ --scope my-build --out after.json
 .\buildfootprint.exe diff --before before.json --after after.json --format html --out receipt.html
 ```
 
-3. 自己開 `receipt.html`。Host 負數表示少咗可用空間。其他程式、Windows 更新或快照本身亦可能影響呢個數。冇提供證據嘅欄會係 unknown，唔係零。用新檔名，程式唔會覆蓋舊檔。
+Profile 同 snapshot 應保留喺私人資料夾，不是加密文件。Preview 未簽署，未實測真實 Docker Desktop / WSL。Windows host 同稀疏檔案 metadata 有實測。所有測量係時段內觀察結果，**不能證明某個 build 消耗了多少空間，也不能估算清理後會得到多少實際磁碟空間。**
 
-## 想拆開睇邊一層變咗
-
-- **VHDX：**兩次 snapshot 都加 `--vhd "D:\VMs\example.vhdx"`，同時指定 `--disk D:\`。只讀檔案 metadata，不掛載、唔開 WSL、唔掃描 VM。檔案長度、檔案系統實際分配量、guest 容量係三樣嘢。
-- **Engine：**加 `--engine-json images.jsonl --engine-id workstation-engine`，讀已經匯出嘅本地 Docker 報告。CLI 顯示嘅大小通常經過四捨五入，會同 API 精確 bytes 分開。多個 image 可以共用 layer，唔會夾硬將 shared size 相加。
-- **Buildx：**加 `--buildx-json builder.jsonl --builder-id local-builder`。private / shared 記錄分開顯示，唔可以將兩者同 host 或 image 相加估算可釋放空間。
-- **限制：**程式唔會自動連 Docker；要由你揀同一個已運行本地 engine／builder 嘅現成匯出。無法核實匯出時間同真實來源。換咗 VHD 檔或 builder，相關差值會顯示 unknown。HTML 唔會上傳，但 scope、時間、容量仍可能敏感；分享前先檢查。
-
-[英文說明](README.md) · [資料格式及範例](docs/FORMATS.md) · [驗收實錄及未測範圍](docs/VALIDATION.md)。Preview 未做程式碼簽署。MIT 或 Apache-2.0 雙授權。
+[英文說明](README.md) · [格式](docs/FORMATS.md) · [驗收](docs/VALIDATION.md) · [改善路線](docs/UPGRADE-ROADMAP.md) · MIT OR Apache-2.0

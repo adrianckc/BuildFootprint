@@ -1,7 +1,59 @@
 use serde::{Deserialize, Serialize};
-#[cfg(any(windows, test))]
 use serde_json::Value;
-#[cfg(any(windows, test))]
+// JSON object keys are evidence fields, not an override mechanism.
+struct Strict(Value);
+impl<'de> serde::Deserialize<'de> for Strict {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Strict;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(f, "JSON")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Strict, E> {
+                Ok(Strict(Value::Bool(v)))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Strict, E> {
+                Ok(Strict(v.into()))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Strict, E> {
+                Ok(Strict(v.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Strict, E> {
+                Ok(Strict(v.into()))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Strict, E> {
+                Ok(Strict(v.into()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Strict, E> {
+                Ok(Strict(v.into()))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Strict, E> {
+                Ok(Strict(Value::Null))
+            }
+            fn visit_none<E: serde::de::Error>(self) -> Result<Strict, E> {
+                Ok(Strict(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
+                let mut out = Vec::new();
+                while let Some(Strict(v)) = a.next_element()? {
+                    out.push(v)
+                }
+                Ok(Strict(Value::Array(out)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some((k, Strict(v))) = a.next_entry::<String, Strict>()? {
+                    if out.insert(k, v).is_some() {
+                        return Err(serde::de::Error::custom("duplicate JSON key"));
+                    }
+                }
+                Ok(Strict(Value::Object(out)))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
 use std::collections::HashSet;
 pub type R<T> = Result<T, String>;
 pub const LIMIT: u64 = 8 * 1024 * 1024;
@@ -28,6 +80,12 @@ pub struct Snap {
     pub vhd: Option<Vhd>,
     pub engine: Option<Engine>,
     pub builder: Option<Builder>,
+    #[serde(default)]
+    pub window_start_ms: Option<u64>,
+    #[serde(default)]
+    pub engine_read_ms: Option<u64>,
+    #[serde(default)]
+    pub builder_read_ms: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +103,44 @@ pub struct Engine {
     pub cli_approx_bytes: Option<u64>,
     pub images: Option<u64>,
     pub with_shared: Option<u64>,
+    #[serde(default)]
+    pub modern: Option<ModernUsage>,
+    #[serde(default)]
+    pub source: Option<EngineSource>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    pub bytes: Option<u64>,
+    pub total: Option<u64>,
+    pub active: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModernUsage {
+    pub image: Option<Usage>,
+    pub container: Option<Usage>,
+    pub volume: Option<Usage>,
+    pub cache: Option<Usage>,
+    pub transitional: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EngineSource {
+    pub api: String,
+    pub store: String,
+}
+impl Engine {
+    pub fn kind(&self) -> &str {
+        if self.modern.is_some() {
+            "typed-api"
+        } else if self.cli_approx_bytes.is_some() {
+            "rounded-cli"
+        } else {
+            "classic-api"
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,20 +150,24 @@ pub struct Builder {
     pub shared_bytes: u64,
     pub records: u64,
 }
-#[cfg(any(windows, test))]
 fn number(v: &Value) -> R<u64> {
-    match v {
+    let n: u64 = match v {
         Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
-            s.parse().map_err(|_| "size overflow".into())
+            s.parse().map_err(|_| String::from("size overflow"))
         }
         v => v
             .as_u64()
-            .ok_or("missing or invalid unsigned byte count".into()),
+            .ok_or(String::from("missing or invalid unsigned byte count")),
+    }?;
+    if n > i64::MAX as u64 {
+        return Err("metric exceeds signed range".into());
     }
+    Ok(n)
 }
-#[cfg(any(windows, test))]
 pub fn engine(s: &str, scope: &str) -> R<Engine> {
-    let mut entries = serde_json::Deserializer::from_str(s).into_iter::<Value>();
+    let mut entries = serde_json::Deserializer::from_str(s)
+        .into_iter::<Strict>()
+        .map(|v| v.map(|x| x.0));
     let j = entries
         .next()
         .ok_or("empty Docker report")?
@@ -132,6 +232,8 @@ pub fn engine(s: &str, scope: &str) -> R<Engine> {
                 cli_approx_bytes: Some(rounded),
                 images,
                 with_shared: None,
+                modern: None,
+                source: None,
             });
         }
         return out.ok_or("Images row missing from Docker summary".into());
@@ -140,6 +242,56 @@ pub fn engine(s: &str, scope: &str) -> R<Engine> {
         return Err("expected exactly one Engine API object".into());
     }
     let obj = j.as_object().ok_or("expected Engine object")?;
+    // API >=1.52 introduced typed summaries. Prefer typed fields when both
+    // forms exist; old layer and new image bytes differ in meaning.
+    let keys = [
+        "ImageUsage",
+        "ContainerUsage",
+        "VolumeUsage",
+        "BuildCacheUsage",
+    ];
+    if keys.iter().any(|k| obj.contains_key(*k)) {
+        fn optional(m: &serde_json::Map<String, Value>, k: &str) -> R<Option<u64>> {
+            match m.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) if v.as_i64() == Some(-1) => Ok(None),
+                Some(v) => Ok(Some(number(v)?)),
+            }
+        }
+        fn usage(v: Option<&Value>) -> R<Option<Usage>> {
+            match v {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => {
+                    let o = v.as_object().ok_or("invalid typed Engine usage object")?;
+                    let out = Usage {
+                        bytes: optional(o, "TotalSize")?,
+                        total: optional(o, "TotalCount")?,
+                        active: optional(o, "ActiveCount")?,
+                    };
+                    if out.active.zip(out.total).is_some_and(|(x, y)| x > y) {
+                        return Err("active count exceeds total count".into());
+                    }
+                    Ok(Some(out))
+                }
+            }
+        }
+        let modern = ModernUsage {
+            image: usage(obj.get("ImageUsage"))?,
+            container: usage(obj.get("ContainerUsage"))?,
+            volume: usage(obj.get("VolumeUsage"))?,
+            cache: usage(obj.get("BuildCacheUsage"))?,
+            transitional: obj.contains_key("LayersSize") || obj.contains_key("Images"),
+        };
+        return Ok(Engine {
+            scope: tag(scope)?,
+            layers_size: None,
+            cli_approx_bytes: None,
+            images: None,
+            with_shared: None,
+            modern: Some(modern),
+            source: None,
+        });
+    }
     if !obj.contains_key("LayersSize") && !obj.contains_key("Images") {
         return Err("not a supported Engine usage document".into());
     }
@@ -178,9 +330,10 @@ pub fn engine(s: &str, scope: &str) -> R<Engine> {
         cli_approx_bytes: None,
         images,
         with_shared,
+        modern: None,
+        source: None,
     })
 }
-#[cfg(any(windows, test))]
 pub fn builder(s: &str, scope: &str) -> R<Builder> {
     if s.trim().is_empty() {
         return Err(
@@ -194,7 +347,10 @@ pub fn builder(s: &str, scope: &str) -> R<Builder> {
         records: 0,
     };
     let mut ids = HashSet::new();
-    for item in serde_json::Deserializer::from_str(s).into_iter::<Value>() {
+    for item in serde_json::Deserializer::from_str(s)
+        .into_iter::<Strict>()
+        .map(|v| v.map(|x| x.0))
+    {
         let row = item.map_err(|_| "invalid Buildx JSON records")?;
         let id = row
             .get("ID")
@@ -220,7 +376,7 @@ pub fn builder(s: &str, scope: &str) -> R<Builder> {
     Ok(a)
 }
 pub fn validate(s: &Snap) -> R<()> {
-    if s.schema != 1
+    if ![1, 2].contains(&s.schema)
         || s.captured_unix_ms == 0
         || !["synthetic", "windows"].contains(&s.origin.as_str())
     {
@@ -228,12 +384,66 @@ pub fn validate(s: &Snap) -> R<()> {
     }
     tag(&s.scope)?;
     tag(&s.disk_id)?;
+    if s.window_start_ms
+        .is_some_and(|t| t > s.captured_unix_ms || t == 0)
+    {
+        return Err("invalid snapshot observation interval".into());
+    }
+    for (time, has) in [
+        (s.engine_read_ms, s.engine.is_some()),
+        (s.builder_read_ms, s.builder.is_some()),
+    ] {
+        if time.is_some_and(|t| {
+            !has || t == 0
+                || t > s.captured_unix_ms
+                || s.window_start_ms.is_none_or(|start| t < start)
+        }) {
+            return Err("invalid import observation time".into());
+        }
+    }
+    if s.schema == 1
+        && (s.window_start_ms.is_some()
+            || s.engine_read_ms.is_some()
+            || s.builder_read_ms.is_some()
+            || s.engine
+                .as_ref()
+                .is_some_and(|x| x.modern.is_some() || x.source.is_some()))
+    {
+        return Err("schema 1 cannot carry schema 2 fields".into());
+    }
     let mut metrics = vec![Some(s.free_bytes)];
     if let Some(x) = &s.vhd {
         metrics.extend([x.length, x.allocated]);
     }
     if let Some(x) = &s.engine {
         metrics.extend([x.images, x.with_shared, x.layers_size, x.cli_approx_bytes]);
+        if let Some(m) = &x.modern {
+            if x.layers_size.is_some()
+                || x.cli_approx_bytes.is_some()
+                || x.images.is_some()
+                || x.with_shared.is_some()
+            {
+                return Err("conflicting classic and typed metrics".into());
+            }
+            for u in [&m.image, &m.container, &m.volume, &m.cache]
+                .into_iter()
+                .flatten()
+            {
+                if u.active.zip(u.total).is_some_and(|(a, t)| a > t) {
+                    return Err("typed active count exceeds total".into());
+                }
+                metrics.extend([u.bytes, u.total, u.active])
+            }
+        } else if x.layers_size.is_some() && x.cli_approx_bytes.is_some() {
+            return Err("conflicting rounded and exact metrics".into());
+        }
+        if let Some(source) = &x.source {
+            if !valid_source(source, x.kind())
+                || (x.modern.as_ref().is_some_and(|m| m.transitional) && source.api != "1.52")
+            {
+                return Err("invalid or incompatible Engine API/store declaration".into());
+            }
+        }
     }
     if let Some(x) = &s.builder {
         metrics.extend([Some(x.private_bytes), Some(x.shared_bytes), Some(x.records)]);
@@ -261,6 +471,16 @@ pub fn validate(s: &Snap) -> R<()> {
     }
     Ok(())
 }
+pub fn valid_source(s: &EngineSource, kind: &str) -> bool {
+    let api = s.api.strip_prefix("1.").and_then(|v| v.parse::<u16>().ok());
+    let version_ok = match kind {
+        "typed-api" => api.is_some_and(|v| (52..=57).contains(&v)),
+        "classic-api" => api.is_some_and(|v| (47..=52).contains(&v)),
+        "rounded-cli" => s.api == "cli",
+        _ => false,
+    };
+    version_ok && ["classic", "containerd", "windowsfilter", "unknown"].contains(&s.store.as_str())
+}
 #[derive(Serialize)]
 pub struct Row {
     pub key: &'static str,
@@ -270,6 +490,7 @@ pub struct Row {
     pub after: Option<u64>,
     pub change: Option<i128>,
     pub note: &'static str,
+    pub status: &'static str,
 }
 fn row(
     key: &'static str,
@@ -292,6 +513,13 @@ fn row(
             None
         },
         note,
+        status: if !same && x.is_some() && y.is_some() {
+            "conflicting_scope_or_source"
+        } else if x.is_none() || y.is_none() {
+            "missing"
+        } else {
+            "observed"
+        },
     }
 }
 pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
@@ -302,7 +530,9 @@ pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
             "different experiment, host volume, or evidence origin; compare like with like".into(),
         );
     }
-    if a.captured_unix_ms >= b.captured_unix_ms {
+    if a.captured_unix_ms >= b.captured_unix_ms
+        || b.window_start_ms.is_some_and(|t| t < a.captured_unix_ms)
+    {
         return Err("after timestamp must be later than before".into());
     }
     let (v, w) = (a.vhd.as_ref(), b.vhd.as_ref());
@@ -311,10 +541,12 @@ pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
         .zip(w.and_then(|w| w.identity.as_ref()))
         .is_some_and(|(a, b)| a == b);
     let (e, f) = (a.engine.as_ref(), b.engine.as_ref());
-    let ematch = e.zip(f).is_some_and(|(a, b)| a.scope == b.scope);
+    let ematch = e
+        .zip(f)
+        .is_some_and(|(a, b)| a.scope == b.scope && a.kind() == b.kind() && a.source == b.source);
     let (c, d) = (a.builder.as_ref(), b.builder.as_ref());
     let cmatch = c.zip(d).is_some_and(|(a, b)| a.scope == b.scope);
-    Ok(vec![
+    let mut rows = vec![
         row(
             "host_free",
             "Host space available to caller",
@@ -405,5 +637,69 @@ pub fn compare(a: &Snap, b: &Snap) -> R<Vec<Row>> {
             cmatch,
             "Includes mutable records. Not a count of builds.",
         ),
-    ])
+    ];
+    let extract = |m: Option<&Engine>, ix: usize, field: usize| -> Option<u64> {
+        let m = m?.modern.as_ref()?;
+        let u = [&m.image, &m.container, &m.volume, &m.cache][ix].as_ref()?;
+        [u.bytes, u.total, u.active][field]
+    };
+    // Constant row names avoid retaining names, paths or Docker descriptions.
+    let keys = [
+        [
+            "engine_image_total_bytes",
+            "engine_image_total_count",
+            "engine_image_active_count",
+        ],
+        [
+            "engine_container_total_bytes",
+            "engine_container_total_count",
+            "engine_container_active_count",
+        ],
+        [
+            "engine_volume_total_bytes",
+            "engine_volume_total_count",
+            "engine_volume_active_count",
+        ],
+        [
+            "engine_cache_total_bytes",
+            "engine_cache_total_count",
+            "engine_cache_active_count",
+        ],
+    ];
+    let names = [
+        [
+            "Engine image reported usage",
+            "Engine image total count",
+            "Engine image active count",
+        ],
+        [
+            "Engine container reported usage",
+            "Engine container total count",
+            "Engine container active count",
+        ],
+        [
+            "Engine volume reported usage",
+            "Engine volume total count",
+            "Engine volume active count",
+        ],
+        [
+            "Engine build-cache reported usage",
+            "Engine build-cache total count",
+            "Engine build-cache active count",
+        ],
+    ];
+    for ix in 0..names.len() {
+        for field in 0..3 {
+            rows.push(row(
+                keys[ix][field],
+                names[ix][field],
+                if field == 0 { "bytes" } else { "count" },
+                extract(e, ix, field),
+                extract(f, ix, field),
+                ematch,
+                "Reported typed Engine usage; no physical-host or reclaimable-byte inference.",
+            ));
+        }
+    }
+    Ok(rows)
 }

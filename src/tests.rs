@@ -8,7 +8,7 @@ fn b() -> Snap {
 #[test]
 fn observed_deltas() {
     let r = compare(&a(), &b()).unwrap();
-    assert_eq!(r.len(), 10);
+    assert_eq!(r.len(), 22);
     assert_eq!(r[0].change, Some(-805306368));
     assert_eq!(r[1].change, Some(536870912));
     assert_eq!(r[2].change, Some(536870912));
@@ -115,7 +115,7 @@ fn safe_labels_and_ids() {
 #[test]
 fn unsupported_schema() {
     let mut x = a();
-    x.schema = 2;
+    x.schema = 3;
     assert!(validate(&x).is_err());
     assert!(decode(r#"{"schema":1,"surprise":23}"#).is_err())
 }
@@ -166,4 +166,109 @@ fn unrelated_host_change_is_not_attributed() {
     assert_eq!(r[3].change, Some(0));
     assert_eq!(r[7].change, Some(0));
     assert!(report::text(&r).contains("not build attribution"));
+}
+
+#[test]
+fn modern_engine_v152_to_v157() {
+    let a = engine(include_str!("../examples/engine-modern.json"), "local").unwrap();
+    let m = a.modern.as_ref().unwrap();
+    assert_eq!(m.image.as_ref().unwrap().bytes, Some(400000000));
+    assert_eq!(m.image.as_ref().unwrap().total, Some(6));
+    assert_eq!(m.image.as_ref().unwrap().active, Some(2));
+    assert_eq!(m.container.as_ref().unwrap().bytes, Some(1234));
+    assert_eq!(m.cache.as_ref().unwrap().bytes, Some(3000));
+    assert!(m.volume.is_none());
+    assert!(a.layers_size.is_none() && a.images.is_none());
+    let t = engine(include_str!("../examples/engine-transition.json"), "local").unwrap();
+    assert!(t.modern.as_ref().unwrap().transitional);
+    assert!(t.layers_size.is_none());
+    assert_eq!(
+        t.modern.as_ref().unwrap().image.as_ref().unwrap().bytes,
+        Some(500000000)
+    );
+}
+#[test]
+fn typed_source_scope_and_version() {
+    let mut x = a();
+    let mut y = b();
+    x.schema = 2;
+    y.schema = 2;
+    let mut ex = engine(include_str!("../examples/engine-modern.json"), "same").unwrap();
+    let mut ey = engine(include_str!("../examples/engine-transition.json"), "same").unwrap();
+    ex.source = Some(EngineSource {
+        api: "1.57".into(),
+        store: "containerd".into(),
+    });
+    ey.source = Some(EngineSource {
+        api: "1.52".into(),
+        store: "classic".into(),
+    });
+    x.engine = Some(ex);
+    y.engine = Some(ey);
+    let r = compare(&x, &y).unwrap();
+    assert!(r[10].change.is_none());
+    assert_eq!(r[10].status, "conflicting_scope_or_source");
+    y.engine.as_mut().unwrap().source = x.engine.as_ref().unwrap().source.clone();
+    y.engine
+        .as_mut()
+        .unwrap()
+        .modern
+        .as_mut()
+        .unwrap()
+        .transitional = false;
+    let r = compare(&x, &y).unwrap();
+    assert_eq!(r[10].change, Some(100000000));
+    assert_eq!(r[10].status, "observed");
+    assert_eq!(r[16].status, "missing");
+}
+#[test]
+fn modern_edge_values_and_shape() {
+    for raw in [
+        r#"{"ImageUsage":{"TotalCount":0,"ActiveCount":1}}"#,
+        r#"{"ImageUsage":[]}"#,
+        r#"{"ImageUsage":{"TotalSize":-2}}"#,
+    ] {
+        assert!(engine(raw, "local").is_err())
+    }
+    let result = engine(
+        r#"{"ImageUsage":{"TotalSize":0,"TotalCount":-1},"VolumeUsage":null}"#,
+        "local",
+    )
+    .unwrap();
+    let i = result.modern.unwrap().image.unwrap();
+    assert_eq!(i.bytes, Some(0));
+    assert_eq!(i.total, None);
+}
+#[test]
+fn redacted_outputs_omit_local_details() {
+    let (mut a, mut b) = (a(), b());
+    a.scope = "private-alias".into();
+    b.scope = a.scope.clone();
+    let html = render(&a, &b, "html", true).unwrap();
+    let json = render(&a, &b, "json", true).unwrap();
+    for r in [html, json] {
+        assert!(!r.contains("private-alias"));
+        assert!(!r.contains("1900000000000"));
+        assert!(r.contains("observ"))
+    }
+}
+#[test]
+fn unimplemented_live_fails_closed() {
+    assert!(run(&["live-capture".into()])
+        .unwrap_err()
+        .contains("blocked"))
+}
+
+#[test]
+fn strict_duplicate_input_keys_and_future_version_refused() {
+    assert!(engine(r#"{"ImageUsage":{"TotalSize":1,"TotalSize":2}}"#, "e").is_err());
+    assert!(builder(r#"{"ID":"a","Size":1,"Shared":false,"Shared":true}"#, "b").is_err());
+    assert!(engine(r#"{"ImageUsage":{"TotalSize":18446744073709551615}}"#, "e").is_err());
+    assert!(!valid_source(
+        &EngineSource {
+            api: "1.58".into(),
+            store: "classic".into()
+        },
+        "typed-api"
+    ));
 }

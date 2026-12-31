@@ -1,0 +1,53 @@
+{
+  "schema": 2,
+  "scope": "sample-build",
+  "captured_unix_ms": 1900000060000,
+  "origin": "synthetic",
+  "disk_id": "fixture-volume",
+  "free_bytes": 20669530112,
+  "vhd": {
+    "identity": "fixture-vhd",
+    "length": 9126805504,
+    "allocated": 4831838208
+  },
+  "engine": {
+    "scope": "fixture-local",
+    "layers_size": null,
+    "cli_approx_bytes": null,
+    "images": null,
+    "with_shared": null,
+    "modern": {
+      "transitional": false,
+      "image": {
+        "bytes": 2415919104,
+        "total": 6,
+        "active": 3
+      },
+      "container": {
+        "bytes": 5242880,
+        "total": 2,
+        "active": 1
+      },
+      "volume": {
+        "bytes": 1073741824,
+        "total": 2,
+        "active": 1
+      },
+      "cache": {
+        "bytes": 671088640,
+        "total": 12,
+        "active": 1
+      }
+    },
+    "source": {
+      "api": "1.57",
+      "store": "containerd"
+    }
+  },
+  "builder": {
+    "scope": "fixture-builder",
+    "private_bytes": 671088640,
+    "shared_bytes": 402653184,
+    "records": 12
+  }
+}

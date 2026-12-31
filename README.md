@@ -1,46 +1,66 @@
 # BuildFootprint
 
-**What changed on disk while my build ran?** A local Windows tool that takes a before/after storage receipt. It measures free space and, if selected, the host allocation of one VHD/VHDX file without starting Docker, WSL or a VM. Optional **existing** Docker and Buildx reports add a different perspective.
+**What changed on disk while my build ran?** A local Windows tool that records before/after storage receipts. It measures free space and, if selected, the host allocation of one VHD/VHDX file. Optional, already-exported Docker and Buildx evidence provides a different perspective. It does not start Docker, WSL or a VM.
 
-**v0.1.0 Preview** · portable Windows x64 CLI · local HTML & JSON · no administrator, install, background service, network calls or cleanup commands. [繁體中文（香港）](README.zh-HK.md)
+**v0.2.0 Preview** · portable Windows x64 · native GUI and CLI · local HTML/JSON · no administrator, install, background service, network calls or cleanup commands. [繁體中文（香港）](README.zh-HK.md)
 
-## Try without Docker
+## Start in two clicks
 
-Unzip the Windows release. Open **sample-report.html** to preview an offline report with synthetic data. In PowerShell, from the extracted directory:
+1. Unzip and double-click **Open BuildFootprint.cmd**. Choose an existing private workspace folder (where receipts will be saved), a scope/profile name and the local Windows drive or folder. Optionally supply a VHDX path or already-obtained Engine/Buildx exports. **Save profile** creates an immutable local profile; reuse it with **Load profile**.
+2. Click **Start receipt**. Run your build yourself.
+3. When it finishes, supply fresh optional exports (the UI clears the old import paths), then **Finish receipt**. Open `receipt.html` from the completed receipt folder. `share.html` and `share.json` omit local aliases and absolute timestamps; review the remaining usage numbers before sharing.
+
+**History** lists receipts from the chosen workspace only. To recover a baseline after closing/reopening the application, enter its receipt ID, click **Resume receipt**, supply fresh optional inputs and finish. Existing receipts and profiles are not overwritten. Use a new scope name or new output location to save edited profile settings.
+
+No Docker required: open the bundled `sample-report.html` (modern API synthetic data) or `sample-legacy-report.html` (legacy synthetic data). The program neither runs your build nor changes the machine's storage configuration.
+
+## CLI: the same measurement and reports
 
 ```powershell
 .\buildfootprint.exe snapshot --disk C:\ --scope my-build --out before.json
 # Run your own build normally.
 .\buildfootprint.exe snapshot --disk C:\ --scope my-build --out after.json
 .\buildfootprint.exe diff --before before.json --after after.json --format html --out receipt.html
+.\buildfootprint.exe diff --before before.json --after after.json --format json --redact yes --out share.json
 ```
 
-Open `receipt.html` yourself. With no exports or VHD selected, a valid result has a measured **host** delta and **unknown** values for the other layers. Output filenames must be new. Use different names for a new build. You can preview a synthetic result with `buildfootprint demo` or emit machine-readable differences with `--format json`.
+Use new filenames for each experiment. Missing optional layers are unknown, not zero. The diff's schema is 2; it reads both schema-1 and schema-2 snapshots. New JSON includes row status, capture window and read timestamps, not an authenticated export timestamp.
 
 ### Pick the evidence, not an entire machine
 
-- **Host disk:** space available **to this user** on the chosen Windows volume. A negative change means *less* space is available. Other programs, quotas, updates and the receipt files themselves can change it.
-- **Selected VHDX:** add `--vhd "D:\VMs\example.vhdx"` and choose `--disk D:\` for both captures. It examines one explicitly named local file's metadata, not guest contents. **File length** is not the guest's virtual capacity. **Filesystem allocation** can differ from length, particularly for a sparse file. It is not a claim about physical device-level blocks. An unavailable or replaced file has no comparable change.
-- **Docker Engine (optional import):** add `--engine-json path\to\images.jsonl --engine-id workstation-engine`. Supports the Images row from an already saved `docker system df --format '{{json .}}'` report, or the classic Engine API `GET /v1.47/system/df` object. CLI size is rounded; use the approximate row, not the exact API row. Never sums per-image shared layers.
-- **Buildx (optional import):** add `--buildx-json path\to\builder.jsonl --builder-id local-builder`. Accepts existing `docker buildx du --format=json` exports. Private and shared record-size sums stay separate. Shared bytes can also appear in image storage.
-- **Never add the rows.** The host sees a file; a VM sees a filesystem; an engine sees layers; a builder sees records. They overlap. A before/after change is *not proof a specific build caused it*. No cleanup savings or performance gains are estimated.
+- **Host disk:** space available **to this user** on the selected volume. A negative change means less is available. Concurrent writes, quotas, updates, receipts and other programs can influence it.
+- **VHDX metadata:** add `--vhd "D:\VMs\example.vhdx"` and `--disk D:\` for both snapshots. Only selected file metadata is read; no guest filesystem, virtual disk capacity or actual physical-device allocation is inferred. Sparse-file length and filesystem allocation can differ.
+- **Docker Engine offline import:** add `--engine-json images.json --engine-id workstation-engine --engine-api 1.57 --engine-store containerd` using your own known local source. Accepts classic (v1.47-compatible), transitional (v1.52), typed summaries (v1.53–1.57) and rounded CLI Images exports. Declared version/store are user assertions; source differences disable cross-engine deltas. Typed image, container, volume and Engine cache rows remain separate.
+- **Buildx offline import:** add `--buildx-json builder.jsonl --builder-id local-builder` to read existing JSON records exported from one selected local builder. Private and shared record-size sums remain separate. Existing aliases do not cryptographically prove stable builder identity.
+- **Never add the rows** or treat the changes as verified by-build attribution or reclaimable disk space. Missing, changed source/scope or unavailable evidence remains visible.
 
-No probes, Docker CLI calls, WSL invocations, automatic scanning or file-content reads on VHDs. **Docker data is never obtained automatically.** Offline import avoids waking an idle VM or accidentally querying a remote daemon. Only supply recently obtained evidence from the already running **local** engine and builder you intend; the tool cannot authenticate the source, freshness or completeness of an imported file. See [formats and examples](docs/FORMATS.md).
+You can validate an existing export without capturing host data:
+```powershell
+.\buildfootprint.exe engine-import --input examples\engine-modern.json --engine-id sample --engine-api 1.57 --engine-store containerd
+.\buildfootprint.exe buildx-import --input examples\buildx.jsonl --builder-id sample
+```
 
-## Inspect a result
+### Live collection deliberately blocked
 
-Each row shows before, after and signed change (`after - before`). Missing, unequal or incompatible scopes give `unknown`, not zero. The report won't compare different experiments, host volumes, live vs synthetic data, or reversed timestamps. Engine/Builder alias changes and VHD replacement disable only their respective deltas. A negative change in VHD length or cache does not necessarily return that space to the host.
+No Docker/WSL command, connection, daemon discovery, engine start, bootstrap, guest content read or remote collection is implemented. The `live-capture` command fails closed. Desktop status alone cannot establish that a VM and builder are awake. This avoids accidental wake-ups and daemon or context changes. Only import evidence you obtained from an already-running local source; BuildFootprint cannot verify source, freshness or completeness. See [formats](docs/FORMATS.md) and [upgrade roadmap](docs/UPGRADE-ROADMAP.md).
 
-JSON snapshots are private by default in the sense that this tool never transmits them; **they are not encrypted or access-controlled by this app**. They include the experiment and chosen engine/builder aliases, local volume/file identifiers and usage. Don’t use confidential labels. HTML receipts omit volume/file identifiers, image names, tags, record IDs and paths, but still show scope, size and timestamps. Review before sharing.
+## Privacy and safe comparison
+
+Profile files contain the selected paths and aliases. Snapshots contain local volume/file identifiers, alias and measurement times; neither is encrypted or anonymized by default. Choose a private workspace, not a shared directory. Redacted HTML/JSON omit path/volume/file IDs, aliases and absolute times but still reveal usage and deltas. Do not share raw Docker exports: they may contain tags, names or descriptions. The app extracts specific metrics and never stores the raw export in the receipt.
+
+Use a stable experiment, volume, file and source. Before/after intervals cannot overlap; different source types or declared API/store versions are not silently combined. A data import timestamp tells when BuildFootprint read the file, **not when Docker produced its contents**. Ordinary local paths are supported; symlink, reparse, UNC, network drive and device paths are refused. Do not use attacker-controlled or concurrently modified workspace directories.
 
 ## Build & verify
 
-Stable Rust with Cargo; use Visual Studio Build Tools on Windows. No runtime Docker/Python requirement. Source includes a locked dependency graph.
+Stable Rust 1.101.0, Cargo and Visual Studio Build Tools on Windows. No runtime Docker/Python requirement.
 
 ```text
+cargo fmt --all --check
+cargo clippy --all-targets --locked --jobs 2 -- -D warnings
 cargo test --locked --jobs 2
 cargo build --release --locked --jobs 2
 python scripts/verify.py
+python scripts/check_native_gui.py  # Windows only
 ```
 
-Python 3 is only for independent black-box acceptance. Native snapshots are Windows-only. On Linux, source builds support `diff` and `demo`; no host capture is claimed. See [scope/research](docs/RESEARCH.md) and [validation and limitations](docs/VALIDATION.md). The Preview is unsigned. License: [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
+Linux supports offline import, diff and demo; native capture/GUI is Windows-only. Real Docker Desktop/WSL is not tested. See [validation and limits](docs/VALIDATION.md) and [research](docs/RESEARCH.md). The Preview executable is unsigned. License: [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).

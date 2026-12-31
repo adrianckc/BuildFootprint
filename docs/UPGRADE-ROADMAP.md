@@ -1,0 +1,24 @@
+# BuildFootprint upgrade roadmap (2026-12-31)
+
+The distinctive job is a low-friction **receipt of storage growth while a work interval ran**, not a resource-overlay, image optimizer or disk cleaner. Docker Desktop already tracks build timing, cache and history; StatsOverlay reports host/WSL split; dive explores image layers; Sysinternals DU measures folder usage. BuildFootprint compares independent evidence scopes without adding overlapping numbers or claiming that a build caused them.
+
+## Milestones and gates
+
+- **0.2 Preview**: source-version aware importer, schema-1 compatibility, schema-2 observation timing, explicit source status, native Windows start/finish with local profiles/history and redacted share mode. A documented typed API summary supersedes legacy fields in transitioning responses; values with different measurement semantics are never silently substituted.
+- **0.3 experimental integration gate** (not implemented as live collection yet): a verified local endpoint and user-selected single-node builder, explicit one-shot request, strict read-only allowlist and time/size bound. No discovery poll, boot, bootstrap, network/TCP/SSH or remote builder, background monitoring, Docker services/config, guest contents. Official Desktop Resource Saver behavior does not guarantee every daemon action avoids waking the backend. Desktop running does not prove the engine/builder is awake. Therefore the current **live-capture command intentionally fails closed**, even if software is installed; it has no connection code. The offline importer is the working adapter. A future live implementation needs separately authorized test infrastructure.
+- **RC**: exercise actual Docker Desktop + WSL states in an authorized disposable VM; validate true running/local cases and assert no wake on stopped/idle cases. If the no-wake requirement cannot be guaranteed, keep live blocked or require distinct explicit consent for the possible wake, not a silent fallback. Do not claim full coverage from fixture tests. Add per-builder identity beyond operator aliases and auditable source provenance, high-DPI/keyboard checks, supported Windows SKU matrix and resource bounds.
+- **1.0**: only after real backend coverage for any advertised live feature, reproducible Windows/Linux tests, UI and packaging acceptance, clear migration/rollback instructions, and measured performance. Signed Windows deliverable if obtainable; make unsigned status explicit otherwise.
+
+## Current source contracts
+
+- [Engine API version history](https://docs.docker.com/reference/api/engine/version-history/): typed summaries introduced at API 1.52; classic fields removed from API 1.53. [Modern system data usage response](https://docs.docker.com/reference/api/engine/version/v1.57/operations/SystemDataUsage/) uses singular `ImageUsage`, `ContainerUsage`, `VolumeUsage`, plus `BuildCacheUsage`. [Image usage schema](https://docs.docker.com/reference/api/engine/version/v1.57/schemas/ImagesDiskUsage/) reports `TotalSize`, `TotalCount`, and `ActiveCount`; [BuildCache schema](https://docs.docker.com/reference/api/engine/version/v1.57/schemas/BuildCacheDiskUsage/) does likewise.
+- [Containerd image store](https://docs.docker.com/desktop/features/containerd/): switching backend can hide the other store; an incomparable source must not be interpreted as deletion.
+- [Resource Saver](https://docs.docker.com/desktop/use-desktop/resource-saver/) and [builder inspect](https://docs.docker.com/reference/cli/docker/buildx/inspect/): no attempt to bootstrap or confirm activity by probing during Preview.
+- [Buildx history](https://docs.docker.com/reference/cli/docker/buildx/history/ls/) can later assist temporal association. [Engine event history](https://docs.docker.com/reference/cli/docker/system/events/) limits historical results, so absence cannot prove exclusive work.
+- [WSL disk documentation](https://learn.microsoft.com/en-us/windows/wsl/disk-space) distinguishes guest virtual capacity; our VHD metadata is only host file length and filesystem-reported allocation.
+
+No cleanup/compaction feature is planned. No credentials, Docker logs, build inputs or volume contents are read. No data is sent. Profiles contain local path data by explicit choice and are not encrypted.
+
+## Future safe test plan
+
+Existing disposable local Docker + Buildx, separately approved: capture before, run a known synthetic build using preprovided artifacts, capture after; compare exact official counters on each scope. Add concurrent unrelated host-only write and unrelated build; confirm report stays observational, never a per-build byte estimate. Use read-only probes only when safe; do not alter any real Docker Desktop/WSL instance. Existing Docker/WSL untested for this Preview. No installation, stop/start, prune or compact needed for Preview.
