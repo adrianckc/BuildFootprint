@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "scope": "sample-build",
+  "captured_unix_ms": 1900000060000,
+  "origin": "synthetic",
+  "disk_id": "fixture-volume",
+  "free_bytes": 20669530112,
+  "vhd": {
+    "identity": "fixture-vhd",
+    "length": 9126805504,
+    "allocated": 4831838208
+  },
+  "engine": {
+    "scope": "fixture-local",
+    "layers_size": 2415919104,
+    "images": 6,
+    "with_shared": 3
+  },
+  "builder": {
+    "scope": "fixture-builder",
+    "private_bytes": 671088640,
+    "shared_bytes": 402653184,
+    "records": 12
+  }
+}

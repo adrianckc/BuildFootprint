@@ -1,0 +1,2 @@
+{"ID":"demo-private","Size":"104857600","Shared":false,"Description":"synthetic private record"}
+{"ID":"demo-shared","Size":"31457280","Shared":true,"Description":"synthetic shared record"}
