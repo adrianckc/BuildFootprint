@@ -438,9 +438,7 @@ pub fn validate(s: &Snap) -> R<()> {
             return Err("conflicting rounded and exact metrics".into());
         }
         if let Some(source) = &x.source {
-            if !valid_source(source, x.kind())
-                || (x.modern.as_ref().is_some_and(|m| m.transitional) && source.api != "1.52")
-            {
+            if !valid_source(source, x.kind()) {
                 return Err("invalid or incompatible Engine API/store declaration".into());
             }
         }

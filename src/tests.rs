@@ -209,13 +209,8 @@ fn typed_source_scope_and_version() {
     assert!(r[10].change.is_none());
     assert_eq!(r[10].status, "conflicting_scope_or_source");
     y.engine.as_mut().unwrap().source = x.engine.as_ref().unwrap().source.clone();
-    y.engine
-        .as_mut()
-        .unwrap()
-        .modern
-        .as_mut()
-        .unwrap()
-        .transitional = false;
+    let mixed = y.engine.as_ref().unwrap().modern.as_ref().unwrap();
+    assert!(mixed.transitional);
     let r = compare(&x, &y).unwrap();
     assert_eq!(r[10].change, Some(100000000));
     assert_eq!(r[10].status, "observed");

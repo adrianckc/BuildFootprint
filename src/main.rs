@@ -113,9 +113,7 @@ fn apply_source(e: &mut Engine, m: &Args) -> R<()> {
                 api: api.clone(),
                 store: store.clone(),
             };
-            if !valid_source(&s, e.kind())
-                || (e.modern.as_ref().is_some_and(|m| m.transitional) && s.api != "1.52")
-            {
+            if !valid_source(&s, e.kind()) {
                 return Err("incompatible Engine source declaration".into());
             }
             e.source = Some(s);

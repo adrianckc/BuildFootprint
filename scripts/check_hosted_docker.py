@@ -216,8 +216,11 @@ def hosted(exe):
                 raw = api(f"/v1.{v}/system/df")
                 name.write_bytes(raw)
                 oracle = engine_expected(decode(raw))
-                got = decode(client(["engine-import", "--input", name, "--engine-id", "hosted",
-                                     "--engine-api", f"1.{v}", "--engine-store", "unknown"]))
+                try:
+                    got = decode(client(["engine-import", "--input", name, "--engine-id", "hosted",
+                                         "--engine-api", f"1.{v}", "--engine-store", "unknown"]))
+                except RuntimeError as exc:
+                    raise RuntimeError(f"real Engine {phase} API 1.{v}: {exc}") from None
                 equal_fields(got, oracle)
                 # Print only schema version and aggregate counters, never raw names/IDs.
                 print(f"PASS {phase}: real Engine API 1.{v} independent field normalization")

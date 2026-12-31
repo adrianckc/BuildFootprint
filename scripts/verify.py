@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory(dir=args.temp_parent) as td:
  assert modern["modern"]["image"]["bytes"]==400000000 and modern["modern"]["cache"]["bytes"]==3000 and modern["modern"]["volume"] is None
  transitional=json.loads(run("engine-import","--input",root/"examples/engine-transition.json","--engine-id","old","--engine-api","1.52","--engine-store","classic"))
  assert transitional["modern"]["transitional"] and transitional["modern"]["image"]["bytes"]==500000000 and transitional["layers_size"] is None
+ mixed=json.loads(run("engine-import","--input",root/"examples/engine-transition.json","--engine-id","old","--engine-api","1.57","--engine-store","classic"))
+ assert mixed["modern"]==transitional["modern"] and mixed["layers_size"] is None
+ run("engine-import","--input",root/"examples/engine.json","--engine-id","old","--engine-api","1.57","--engine-store","classic",ok=False)
  run("engine-import","--input",root/"examples/engine-modern.json","--engine-id","local","--engine-api","1.47","--engine-store","classic",ok=False)
  buildx=json.loads(run("buildx-import","--input",root/"examples/buildx.jsonl","--builder-id","local"))
  assert buildx["private_bytes"]==104857600 and buildx["shared_bytes"]==31457280 and buildx["records"]==2
