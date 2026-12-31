@@ -13,12 +13,12 @@ Local Windows x64 acceptance on 2026-12-31 (Hong Kong); Rust 1.101.0 (locked dep
 
 ## What was not tested
 
-- No live Engine/Buildx/WSL, no real/locked VHD or Desktop Resource Saver validation. API examples are documentation-derived synthetic fixtures. No automatic live adapter shipped; `live-capture` intentionally refuses. No claim of per-build causality or disk savings.
+- No live Engine/Buildx/WSL tests were run on the development Windows PC; no real/locked VHD or Desktop Resource Saver validation. The local API examples are documentation-derived synthetic fixtures. No automatic live adapter shipped; `live-capture` intentionally refuses. No claim of per-build causality or disk savings.
 - No special deduplicated/virtualized storage physical-block accounting; Windows file metadata only.
 - Native GUI tested through actual controls on Windows, not a full screen-reader, high-DPI or every Windows-version accessibility audit.
 - No signed Windows binary.
 
-Included CI pins checkout and Rust toolchain and runs fmt, Clippy, Rust tests and independent CLI on Windows/Linux; Windows also runs the native GUI smoke. Linux supports offline import/diff/demo only. The workflow is a test definition, not proof it ran successfully. Check the Actions run for the exact commit.
+Included CI pins checkout and Rust toolchain and runs fmt, Clippy, Rust tests and independent CLI on Windows/Linux; Windows also runs the native GUI smoke. Linux supports offline import/diff/demo only. The dedicated hosted Linux smoke additionally exercises the already-installed local Docker Engine with a scratch synthetic image and validates real exported API/CLI/Buildx records using independent Python oracles against the offline importer. It refuses execution outside GitHub-hosted Linux. See [hosted test design](HOSTED-DOCKER-TEST.md). Absence of a suitable runtime is a reported gate failure, not a pass. A hosted result cannot validate Windows live capture or WSL. The workflow is a test definition, not proof it ran successfully. Check the Actions run for the exact commit.
 
 ## Reproduction and integrity
 

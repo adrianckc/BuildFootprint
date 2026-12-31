@@ -26,6 +26,12 @@ jobs:
       - name: Golden CLI and native host smoke
         run: python scripts/verify.py
 
+      - name: Check independent export oracles
+        run: python scripts/check_hosted_docker.py --self-test
+      - name: Real isolated hosted Linux Docker export compatibility
+        if: runner.os == 'Linux'
+        run: python scripts/check_hosted_docker.py --run-hosted
+
       - name: Native Windows receipt workflow
         if: runner.os == 'Windows'
         run: python scripts/check_native_gui.py
